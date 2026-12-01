@@ -106,12 +106,16 @@ function main() {
     dataMode: 'light',
     leftWidth: 300,
     defaultModel: 'o3',
+    agyDefaultModel: 'gemini-test-low',
+    agyPath: '/custom/agy',
     defaultEffort: 'xhigh',
     notifyOnComplete: false,
   });
   assert.equal(store.getUiSettings().dataMode, 'light');
   assert.equal(store.getUiSettings().leftWidth, 300);
   assert.equal(store.getUiSettings().defaultModel, 'o3');
+  assert.equal(store.getUiSettings().agyDefaultModel, 'gemini-test-low');
+  assert.equal(store.getUiSettings().agyPath, '/custom/agy');
   assert.equal(store.getUiSettings().defaultEffort, 'xhigh');
   assert.equal(store.getUiSettings().notifyOnComplete, false);
   log('ui_settings 默认 + 往返 ok(含 model/effort/notify)');

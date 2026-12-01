@@ -183,9 +183,9 @@ export function EntryScreen({ onOpenReview }: { onOpenReview: (id: string) => vo
   // 用不了的 agent 直接不列。还没查清时只列当前这一项,免得先全列出来、再闪掉一个
   const agentOptions = useMemo(() => {
     if (!env) return [agent];
-    const ok = AGENT_KINDS.filter((k) => agentUnavailableReason(env, k, modelsByAgent.pi) === null);
+    const ok = AGENT_KINDS.filter((k) => agentUnavailableReason(env, k, modelsByAgent.pi, modelsByAgent.agy) === null);
     return ok.length > 0 ? ok : [agent];
-  }, [env, modelsByAgent.pi, agent]);
+  }, [env, modelsByAgent.pi, modelsByAgent.agy, agent]);
 
   // 会话跑完不会有事件通知入口(那是 review 屏的事),故停留期间自己轮询一次容量。
   useEffect(() => {
@@ -338,7 +338,7 @@ export function EntryScreen({ onOpenReview }: { onOpenReview: (id: string) => vo
     };
     update({
       defaultAgent: agent,
-      ...(agent === 'pi' ? { piDefaultModel: trimmedModel } : { defaultModel: trimmedModel }),
+      ...(agent === 'agy' ? { agyDefaultModel: trimmedModel } : agent === 'pi' ? { piDefaultModel: trimmedModel } : { defaultModel: trimmedModel }),
       defaultEffort: effort,
       defaultIntensity: intensity,
       ...(tab === 'repo' ? { lastRepoPath: checkoutPath } : {}),

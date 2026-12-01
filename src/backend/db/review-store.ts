@@ -1312,6 +1312,7 @@ export class ReviewStore {
       defaultAgent: (r.default_agent as UiSettings['defaultAgent'] | null) ?? DEFAULT_UI_SETTINGS.defaultAgent,
       defaultModel: (r.default_model as string | null) ?? DEFAULT_UI_SETTINGS.defaultModel,
       piDefaultModel: (r.pi_default_model as string | null) ?? DEFAULT_UI_SETTINGS.piDefaultModel,
+      agyDefaultModel: (r.agy_default_model as string | null) ?? DEFAULT_UI_SETTINGS.agyDefaultModel,
       defaultEffort: (r.default_effort as UiSettings['defaultEffort'] | null) ?? DEFAULT_UI_SETTINGS.defaultEffort,
       defaultIntensity:
         (r.default_intensity as UiSettings['defaultIntensity'] | null) ?? DEFAULT_UI_SETTINGS.defaultIntensity,
@@ -1319,6 +1320,7 @@ export class ReviewStore {
         r.notify_on_complete == null ? DEFAULT_UI_SETTINGS.notifyOnComplete : !!r.notify_on_complete,
       codexPath: (r.codex_path as string | null) ?? DEFAULT_UI_SETTINGS.codexPath,
       piPath: (r.pi_path as string | null) ?? DEFAULT_UI_SETTINGS.piPath,
+      agyPath: (r.agy_path as string | null) ?? DEFAULT_UI_SETTINGS.agyPath,
       ghPath: (r.gh_path as string | null) ?? DEFAULT_UI_SETTINGS.ghPath,
       openReviewIds: parseStringList(r.open_review_ids),
       activeReviewId: (r.active_review_id as string | null) ?? DEFAULT_UI_SETTINGS.activeReviewId,
@@ -1328,17 +1330,17 @@ export class ReviewStore {
   saveUiSettings(s: UiSettings): void {
     this.db
       .prepare(
-        `INSERT INTO ui_settings (id, data_mode, data_theme, left_width, right_width, default_tab, default_diff_view, default_editor, file_list_view, default_source, last_repo_path, findings_grouping, collapse_viewed, default_agent, default_model, pi_default_model, default_effort, default_intensity, notify_on_complete, codex_path, pi_path, gh_path, open_review_ids, active_review_id)
-         VALUES (1, @dataMode, @dataTheme, @leftWidth, @rightWidth, @defaultTab, @defaultDiffView, @defaultEditor, @fileListView, @defaultSource, @lastRepoPath, @findingsGrouping, @collapseViewedFiles, @defaultAgent, @defaultModel, @piDefaultModel, @defaultEffort, @defaultIntensity, @notifyOnComplete, @codexPath, @piPath, @ghPath, @openReviewIds, @activeReviewId)
+        `INSERT INTO ui_settings (id, data_mode, data_theme, left_width, right_width, default_tab, default_diff_view, default_editor, file_list_view, default_source, last_repo_path, findings_grouping, collapse_viewed, default_agent, default_model, pi_default_model, agy_default_model, default_effort, default_intensity, notify_on_complete, codex_path, pi_path, agy_path, gh_path, open_review_ids, active_review_id)
+         VALUES (1, @dataMode, @dataTheme, @leftWidth, @rightWidth, @defaultTab, @defaultDiffView, @defaultEditor, @fileListView, @defaultSource, @lastRepoPath, @findingsGrouping, @collapseViewedFiles, @defaultAgent, @defaultModel, @piDefaultModel, @agyDefaultModel, @defaultEffort, @defaultIntensity, @notifyOnComplete, @codexPath, @piPath, @agyPath, @ghPath, @openReviewIds, @activeReviewId)
          ON CONFLICT(id) DO UPDATE SET
            data_mode = @dataMode, data_theme = @dataTheme, left_width = @leftWidth,
            right_width = @rightWidth, default_tab = @defaultTab, default_diff_view = @defaultDiffView,
            default_editor = @defaultEditor, file_list_view = @fileListView,
            default_source = @defaultSource, last_repo_path = @lastRepoPath,
            findings_grouping = @findingsGrouping, collapse_viewed = @collapseViewedFiles,
-           default_agent = @defaultAgent, default_model = @defaultModel, pi_default_model = @piDefaultModel,
+           default_agent = @defaultAgent, default_model = @defaultModel, pi_default_model = @piDefaultModel, agy_default_model = @agyDefaultModel,
            default_effort = @defaultEffort, default_intensity = @defaultIntensity,
-           notify_on_complete = @notifyOnComplete, codex_path = @codexPath, pi_path = @piPath, gh_path = @ghPath,
+           notify_on_complete = @notifyOnComplete, codex_path = @codexPath, pi_path = @piPath, agy_path = @agyPath, gh_path = @ghPath,
            open_review_ids = @openReviewIds, active_review_id = @activeReviewId`,
       )
       // SQLite 既不能绑定 boolean 也不能绑定数组:布尔转 0/1,列表转 JSON

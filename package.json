@@ -53,7 +53,9 @@
     "spike:reply-stream": "tsx scripts/spike-reply-stream.ts",
     "spike:pi": "tsx scripts/spike-pi.ts",
     "spike:agents": "tsx scripts/spike-agents.ts",
-    "codex:gen-types": "codex app-server generate-ts --out src/backend/agent/codex/generated"
+    "codex:gen-types": "codex app-server generate-ts --out src/backend/agent/codex/generated",
+    "spike:agy": "tsx scripts/spike-agy.ts",
+    "spike:agy:live": "tsx scripts/spike-agy-live.ts"
   },
   "keywords": [],
   "author": {

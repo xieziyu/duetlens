@@ -526,11 +526,13 @@ const UI_SETTINGS: UiSettings = {
   defaultAgent: 'codex',
   defaultModel: '',
   piDefaultModel: '',
+  agyDefaultModel: '',
   defaultEffort: 'medium',
   defaultIntensity: 'standard',
   notifyOnComplete: true,
   codexPath: '',
   piPath: '',
+  agyPath: '',
   ghPath: '',
 };
 

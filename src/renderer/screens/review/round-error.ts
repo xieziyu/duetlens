@@ -97,6 +97,12 @@ const COPY: Record<AgentErrorKind, RoundErrorCopy> = {
  * 写成一句中立的话等于两边都没说清,故分叉。
  */
 const AGENT_COPY: Partial<Record<AgentKind, Partial<Record<AgentErrorKind, RoundErrorCopy>>>> = {
+  agy: {
+    'usage-limit': { title: 'agy 账号额度或速率已达上限', advice: '等待官方配额恢复，或选择当前账号可用的 Gemini 模型；Duetlens 不会切换其他账号重试。', retryable: false },
+    unauthorized: { title: 'agy 登录态不可用', advice: '在终端运行 agy 完成正常登录，再回到设置 ▸ agy 检测并重试。', retryable: false },
+    connection: { title: '与 agy 模型服务的连接中断', advice: '检查官方 CLI 的网络与代理，恢复后重试本轮。', retryable: true },
+    'agent-not-installed': { title: '找不到 agy 可执行文件', advice: '安装官方 Antigravity CLI，或在设置 ▸ agy 中指定路径。', retryable: false },
+  },
   pi: {
     'usage-limit': {
       title: 'provider 的额度或速率已达上限',

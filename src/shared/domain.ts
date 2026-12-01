@@ -138,24 +138,26 @@ export function isUnscanned(review: Pick<Review, 'currentRound'>): boolean {
 export const UNSCANNED_LABEL = '未机审';
 
 /** 跑审核的 agent。按 review 选定、落库后不再变(续接要找回的是同一家的会话)。 */
-export const AGENT_KINDS = ['codex', 'pi'] as const;
+export const AGENT_KINDS = ['codex', 'pi', 'agy'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
 
 /** agent 的显示名;发起表单、设置屏、审核屏元数据行同源。 */
 export const AGENT_LABELS: Record<AgentKind, string> = {
   codex: 'codex',
   pi: 'pi',
+  agy: 'agy',
 };
 
 /** 不指定模型时跑的是谁:codex 是账号默认,pi 是它自己设置里的默认。 */
 export const AGENT_DEFAULT_MODEL_LABELS: Record<AgentKind, string> = {
   codex: '账号默认',
   pi: 'pi 默认',
+  agy: 'agy 默认',
 };
 
 /** 发起表单该预填哪个模型。两家的模型名互不通用,故各存一份。 */
-export function defaultModelFor(s: Pick<UiSettings, 'defaultModel' | 'piDefaultModel'>, agent: AgentKind): string {
-  return agent === 'pi' ? s.piDefaultModel : s.defaultModel;
+export function defaultModelFor(s: Pick<UiSettings, 'defaultModel' | 'piDefaultModel' | 'agyDefaultModel'>, agent: AgentKind): string {
+  return agent === 'agy' ? s.agyDefaultModel : agent === 'pi' ? s.piDefaultModel : s.defaultModel;
 }
 
 /**
@@ -741,6 +743,7 @@ export interface UiSettings {
   defaultModel: string;
   /** 发起表单预填的 pi 模型(空=pi 自己设置里的默认)。两家模型名互不通用,故分开存 */
   piDefaultModel: string;
+  agyDefaultModel: string;
   /** 发起表单预填的 reasoning effort */
   defaultEffort: ReasoningEffort;
   /** 发起表单预填的审核强度 */
@@ -751,6 +754,7 @@ export interface UiSettings {
   codexPath: string;
   /** pi 可执行文件路径(空=用 PATH 中的 pi) */
   piPath: string;
+  agyPath: string;
   /** gh 可执行文件路径(空=用 PATH 中的 gh) */
   ghPath: string;
   /**
@@ -800,11 +804,13 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
   defaultAgent: 'codex',
   defaultModel: '',
   piDefaultModel: '',
+  agyDefaultModel: '',
   defaultEffort: DEFAULT_REASONING_EFFORT,
   defaultIntensity: DEFAULT_REVIEW_INTENSITY,
   notifyOnComplete: true,
   codexPath: '',
   piPath: '',
+  agyPath: '',
   ghPath: '',
   openReviewIds: [],
   activeReviewId: '',

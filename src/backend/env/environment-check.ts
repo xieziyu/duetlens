@@ -92,7 +92,7 @@ async function probeGh(): Promise<GhCheck> {
 
 export async function checkEnvironment(deps: EnvironmentCheckDeps = {}): Promise<EnvironmentReport> {
   const codexBin = deps.codexBin || 'codex';
-  const [codexVersion, piVersion] = await Promise.all([probeVersion(codexBin), probeVersion('pi')]);
+  const [codexVersion, piVersion, agyVersion] = await Promise.all([probeVersion(codexBin), probeVersion('pi'), process.platform === 'darwin' ? probeVersion('agy') : Promise.resolve(null)]);
   const codex: CodexCheck = codexVersion
     ? { status: 'ok', version: codexVersion }
     : { status: 'missing', version: null };
@@ -113,7 +113,7 @@ export async function checkEnvironment(deps: EnvironmentCheckDeps = {}): Promise
     probeGh(),
   ]);
 
-  return { codex, appServer, pi, gh };
+  return { codex, appServer, pi, gh, agy: { status: agyVersion ? 'ok' : 'missing', version: agyVersion } };
 }
 
 function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {

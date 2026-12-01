@@ -31,6 +31,7 @@ import type { McpContentProviders } from '../mcp/duetlens-mcp-server';
 import type { ReviewStore } from '../db/review-store';
 import { CodexAgent } from '../agent/codex/codex-agent';
 import { PiAgent, probePi, type PiAgentOptions as PiAgentConfig } from '../agent/pi/pi-agent';
+import { AgyAgent, probeAgy, type AgyAgentOptions } from '../agent/agy/agy-agent';
 import type { ConversationalAgent } from '../agent/conversational-agent';
 import { loadBaseInstructions, loadReviewPrompt, saveReviewLayer } from '../prompt/review-prompt';
 import { buildRerunPrompt } from '../prompt/rerun-prompt';
@@ -247,17 +248,19 @@ export class ReviewManager extends EventEmitter {
 
   /** pi 的装配参数;缺省时选 pi 的 review 起不来(spike 只测 codex 那条时不必给)。 */
   private readonly pi?: PiAgentConfig;
+  private readonly agy?: AgyAgentOptions;
 
   constructor(
     private readonly store: ReviewStore,
     private readonly codexHome?: string,
-    opts?: { maxLiveSessions?: number; submitter?: GitHubSubmitter; pi?: PiAgentConfig },
+    opts?: { maxLiveSessions?: number; submitter?: GitHubSubmitter; pi?: PiAgentConfig; agy?: AgyAgentOptions },
   ) {
     super();
     // 每个活跃会话 = 一个 agent 子进程 + MCP server;上限避免长时运行泄漏进程。
     this.maxLiveSessions = opts?.maxLiveSessions ?? 4;
     this.submitter = opts?.submitter ?? new GhReviewSubmitter();
     this.pi = opts?.pi;
+    this.agy = opts?.agy;
     this.applyToolPaths(this.store.getUiSettings());
   }
 
@@ -265,11 +268,16 @@ export class ReviewManager extends EventEmitter {
   private applyToolPaths(s: UiSettings): void {
     setToolPath('codex', s.codexPath);
     setToolPath('pi', s.piPath);
+    setToolPath('agy', s.agyPath);
     setToolPath('gh', s.ghPath);
   }
 
   /** 按 review 落库的 agent 种类造实例。续接必须造回同一家:会话 id 只在那一家那里有意义。 */
   private createAgent(kind: AgentKind): ConversationalAgent {
+    if (kind === 'agy') {
+      if (!this.agy) throw new Error('这个进程没有装配 agy');
+      return new AgyAgent(this.agy);
+    }
     if (kind === 'pi') {
       if (!this.pi) throw new Error('这个进程没有装配 pi,无法跑选了 pi 的审核');
       return new PiAgent(this.pi);
@@ -956,6 +964,10 @@ export class ReviewManager extends EventEmitter {
 
   /** 列举某个 agent 可用的模型(发起表单下拉);未登录/出错向上抛,前端降级为手填。 */
   async listModels(agent: AgentKind): Promise<AgentModelInfo[]> {
+    if (agent === 'agy') {
+      if (!this.agy) throw new Error('这个进程没有装配 agy');
+      return probeAgy(this.agy);
+    }
     if (agent === 'pi') return (await probePi()).models;
     const models = await CodexAgent.listModels({ codexHome: this.codexHome });
     return models.map((m) => ({
