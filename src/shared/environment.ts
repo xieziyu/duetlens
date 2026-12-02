@@ -46,6 +46,7 @@ export interface EnvironmentReport {
   codex: CodexCheck;
   appServer: AppServerCheck;
   pi: PiCheck;
+  agy?: CodexCheck;
   gh: GhCheck;
 }
 
@@ -67,7 +68,12 @@ export function agentUnavailableReason(
   r: EnvironmentReport,
   agent: AgentKind,
   piModels?: readonly unknown[],
+  agyModels?: readonly unknown[],
 ): string | null {
+  if (agent === 'agy') {
+    if (r.agy?.status !== 'ok') return '未安装或不支持 macOS 只读沙箱';
+    return agyModels?.length === 0 ? '未登录或无可用模型' : null;
+  }
   if (agent === 'codex') {
     if (r.codex.status !== 'ok') return '未安装';
     return r.appServer.status === 'fail' ? 'app-server 连不上' : null;
@@ -78,7 +84,7 @@ export function agentUnavailableReason(
 
 /** 能不能开始审核:两家 agent 有一家就绪就行。 */
 export function anyAgentReady(r: EnvironmentReport): boolean {
-  return codexReady(r) || piReady(r);
+  return codexReady(r) || piReady(r) || r.agy?.status === 'ok';
 }
 
 /** deep=true 才做 agent 深检(要拉起 codex / pi 子进程);首启门控用轻量检查。 */

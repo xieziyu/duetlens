@@ -14,6 +14,7 @@ import { openDatabase } from '../src/backend/db/database';
 import { ReviewStore } from '../src/backend/db/review-store';
 import { ReviewManager } from '../src/backend/review/review-manager';
 import { piExtensionPath } from '../src/backend/agent/pi/pi-agent';
+import { agyBridgePath } from '../src/backend/agent/agy/agy-agent';
 import type { AgentKind } from '../src/shared/domain';
 
 const log = (m: string) => process.stdout.write(`[agents] ${m}\n`);
@@ -22,6 +23,7 @@ const log = (m: string) => process.stdout.write(`[agents] ${m}\n`);
 const MODELS: Record<AgentKind, string | undefined> = {
   codex: undefined,
   pi: 'anthropic/claude-haiku-4-5-20251001',
+  agy: 'gemini-4-neon-low',
 };
 const SCAN_TIMEOUT_MS = 600_000;
 
@@ -56,6 +58,7 @@ function gitRepo(): string {
 function managerOn(dbPath: string, sessionDir: string): { manager: ReviewManager; store: ReviewStore } {
   const store = new ReviewStore(openDatabase(dbPath));
   const manager = new ReviewManager(store, undefined, {
+    agy: { bridgePath: agyBridgePath({ packaged: false, resourcesPath: '', appPath: path.resolve(__dirname, '..') }) },
     pi: {
       extensionPath: piExtensionPath({ packaged: false, resourcesPath: '', appPath: path.resolve(__dirname, '..') }),
       sessionDir,
@@ -76,6 +79,7 @@ async function settled(store: ReviewStore, reviewId: string): Promise<string> {
 }
 
 async function main(): Promise<void> {
+  const agents: AgentKind[] = process.argv[2] === 'agy' ? ['agy'] : ['codex', 'pi'];
   const repo = gitRepo();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'duetlens-agents-'));
   const dbPath = path.join(tmp, 'duetlens.db');
@@ -85,7 +89,7 @@ async function main(): Promise<void> {
   try {
     const first = managerOn(dbPath, sessionDir);
     try {
-      for (const agent of ['codex', 'pi'] as const) {
+      for (const agent of agents) {
         const t0 = Date.now();
         const review = await first.manager.startReview({
           source: 'local-branch',
@@ -108,12 +112,12 @@ async function main(): Promise<void> {
     } finally {
       await first.manager.disposeAll();
     }
-    log('两家各跑一轮,findings 落进同一张表 ✓');
+    log('所选 agent 完成机审，findings 落库 ✓');
 
     // 模拟重启:新 manager、新连接,内存里什么都没有,只有库
     const second = managerOn(dbPath, sessionDir);
     try {
-      for (const agent of ['codex', 'pi'] as const) {
+      for (const agent of agents) {
         const id = ids[agent];
         await second.manager.resumeReview(id);
         const discussionId = second.store.listFindings(id)[0].discussionId!;
@@ -124,7 +128,7 @@ async function main(): Promise<void> {
     } finally {
       await second.manager.disposeAll();
     }
-    log('重启后两家都能续接并回答追问 ✓');
+    log('重启后所选 agent 能续接并回答追问 ✓');
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
     fs.rmSync(tmp, { recursive: true, force: true });

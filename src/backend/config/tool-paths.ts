@@ -3,7 +3,7 @@
  * 覆盖 PATH 默认。exec.run 与 agent 子进程启动时经 resolveTool 取实际二进制。
  * 未设置(空串)即回落到命令名,行为与旧版一致。
  */
-type Tool = 'codex' | 'pi' | 'gh' | 'but';
+type Tool = 'codex' | 'pi' | 'agy' | 'gh' | 'but';
 
 const overrides: Partial<Record<Tool, string>> = {};
 

@@ -4,6 +4,7 @@ import { registerIpcHandlers } from '@backend/ipc';
 import { openDatabase } from '@backend/db/database';
 import { ReviewStore } from '@backend/db/review-store';
 import { piExtensionPath } from '@backend/agent/pi/pi-agent';
+import { agyBridgePath } from '@backend/agent/agy/agy-agent';
 import { ReviewManager } from '@backend/review/review-manager';
 import { createCompletionNotifier } from '@backend/notify/completion-notifier';
 import { hydrateEnv } from '@backend/env/shell-env';
@@ -146,6 +147,7 @@ app.whenReady().then(async () => {
 
   const db = openDatabase(path.join(app.getPath('userData'), 'duetlens.db'));
   manager = new ReviewManager(new ReviewStore(db), undefined, {
+    agy: { bridgePath: agyBridgePath({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath() }) },
     pi: {
       extensionPath: piExtensionPath({
         packaged: app.isPackaged,

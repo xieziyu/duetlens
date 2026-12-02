@@ -23,6 +23,7 @@ function compactTokens(n: number): string {
 const CONTEXT_SOURCE: Record<AgentKind, string> = {
   codex: 'codex 上报的有效窗口,已按模型折算',
   pi: 'pi 估算的当前占用,每段回复后更新',
+  agy: 'agy 上报的占用；未上报时不显示估算值',
 };
 
 function contextTitle(agent: AgentKind, { used, cumulative, total }: TokenUsage): string {

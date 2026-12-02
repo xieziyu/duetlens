@@ -35,6 +35,7 @@ const NAV: { group: string; items: { id: SectionId; icon: string; label: string 
     items: [
       { id: 'codex', icon: '◆', label: 'codex' },
       { id: 'pi', icon: 'π', label: 'pi' },
+      { id: 'agy', icon: 'A', label: 'agy' },
       { id: 'github', icon: '⑂', label: 'GitHub CLI' },
     ],
   },
@@ -47,8 +48,8 @@ const NAV: { group: string; items: { id: SectionId; icon: string; label: string 
   },
 ];
 
-type SectionId = 'appearance' | 'review' | 'shortcuts' | 'codex' | 'pi' | 'github' | 'rules' | 'about';
-const SECTION_IDS: SectionId[] = ['appearance', 'review', 'shortcuts', 'codex', 'pi', 'github', 'rules', 'about'];
+type SectionId = 'appearance' | 'review' | 'shortcuts' | 'codex' | 'pi' | 'agy' | 'github' | 'rules' | 'about';
+const SECTION_IDS: SectionId[] = ['appearance', 'review', 'shortcuts', 'codex', 'pi', 'agy', 'github', 'rules', 'about'];
 
 // 入口只有两档;本地这档统一存 local-branch,普通分支还是虚拟分支由发起时的仓库探测决定
 const SOURCE_CHOICES: { v: SourceKind; label: string }[] = [
@@ -238,7 +239,7 @@ export function SettingsScreen({
               >
                 {AGENT_KINDS.map((k) => {
                   // 置灰而不隐藏:设置里要看得见还有另一家、以及它差在哪;已选中的那项照常可见
-                  const why = env ? agentUnavailableReason(env, k, models.pi) : null;
+                  const why = env ? agentUnavailableReason(env, k, models.pi, models.agy) : null;
                   return (
                     <option key={k} value={k} disabled={why !== null && k !== settings.defaultAgent}>
                       {why ? `${AGENT_LABELS[k]} · ${why}` : AGENT_LABELS[k]}
@@ -431,6 +432,26 @@ export function SettingsScreen({
             <Row label="只读保证" hint="pi 自带的文件工具一个不开,只能经 Duetlens 的工具读被审的那一版代码。">
               <span className="stat lock"><span className="d" />只读工具集 · 锁定</span>
             </Row>
+          </section>
+
+          <section className="set-sec" data-sec="agy">
+            <h2><span className="ic">A</span> agy</h2>
+            <div className="desc">使用本机官方 Antigravity CLI 登录和模型。先在终端运行 agy 完成登录，再点击检测。当前开放 Gemini 模型。</div>
+            <Row label="可执行文件路径" hint="留空则用 PATH 中的 agy。" col>
+              <div className="path-row">
+                <input className="field mono" spellCheck={false} placeholder="/Users/you/.local/bin/agy" value={settings.agyPath} onChange={event => update({ agyPath: event.target.value })} />
+                <button className="btn-sm" onClick={() => void window.duetlens.dialog.pickFile().then(file => { if (file) update({ agyPath: file }); })}>选择…</button>
+                <button className="btn-sm" onClick={() => void detectAgents()} disabled={checkingEnv}>{checkingEnv ? '检测中…' : '检测'}</button>
+              </div>
+            </Row>
+            <Row label="模型" hint="空值使用 agy 默认模型；只列本机 CLI 返回的 Gemini 模型。">
+              <select className="field mono" value={settings.agyDefaultModel} onChange={event => update({ agyDefaultModel: event.target.value })}>
+                <option value="">{AGENT_DEFAULT_MODEL_LABELS.agy}</option>
+                {(models.agy ?? []).map(model => <option key={model.id} value={model.model}>{model.displayName}</option>)}
+              </select>
+            </Row>
+            <Row label="就绪状态"><span>{env?.agy?.status !== 'ok' ? '未检测到 agy' : models.agy === undefined ? '检测模型中…' : models.agy.length ? `${models.agy.length} 个可用模型` : '未登录或模型检测失败，请在终端检查 agy'}</span></Row>
+            <Row label="只读保证" hint="仅审核工具可获授权，源码写入由 macOS 沙箱阻止；agy 状态单独保存。"><span className="stat lock"><span className="d" />只读审核 · macOS</span></Row>
           </section>
 
           {/* github */}
