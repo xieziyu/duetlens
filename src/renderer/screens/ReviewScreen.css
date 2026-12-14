@@ -1798,6 +1798,13 @@ body.rz-dragging * {
 }
 .diff-file {
   border-bottom: 1px solid var(--border);
+  /* 离屏文件跳过布局与绘制,大幅降低大 PR 与多 tab 下的帧开销 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+/* ⌘F 检索开启时解除离屏跳过,确保所有文件文本节点均可建立 CSS Highlight Range */
+.diff-col.finding .diff-file {
+  content-visibility: visible;
 }
 
 /* ---------- 内联 finding 卡(锚定在 diff 行处)---------- */

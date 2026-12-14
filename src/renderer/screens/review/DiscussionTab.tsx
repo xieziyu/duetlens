@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Discussion, Finding, FindingProposal, Message } from '@shared/domain';
 import { liveReplyOf, type ReplyStream } from '../../review/useReviewStream';
 import { Composer, type UnsentDraft } from './Composer';
@@ -12,6 +12,7 @@ const basename = (p: string) => p.split('/').pop() ?? p;
 
 /** 稳定空数组:每次现造会让下游 memo 每帧失效。 */
 const EMPTY_STREAMS: ReplyStream[] = [];
+const EMPTY_MESSAGES: Message[] = [];
 
 /** 距底多少像素内仍算「停在底部」;留一点余量,免得小数像素让吸底反复脱开。 */
 const STICK_SLACK = 40;
@@ -162,7 +163,7 @@ export function DiscussionTab(props: DiscussionTabProps) {
     return `发往:${titleOf(target, findingByDisc, messages[target.id] ?? [])}`;
   };
 
-  const activeMsgs = active ? messages[active.id] ?? [] : [];
+  const activeMsgs = active ? messages[active.id] ?? EMPTY_MESSAGES : EMPTY_MESSAGES;
   const rootFinding = active ? findingByDisc.get(active.id) ?? null : null;
 
   // 当前线程的提案:按消息分组挂到各自那条回复下,挂不上的(无 messageId / 消息已被清空)另收一处。
@@ -442,7 +443,7 @@ function ClearButton({ onConfirm }: { onConfirm: () => void }) {
   );
 }
 
-function MessageBubble({
+const MessageBubble = memo(function MessageBubble({
   role,
   name,
   meta,
@@ -464,6 +465,7 @@ function MessageBubble({
   onSkipProposal?: (id: string) => Promise<unknown>;
   onUndoProposal?: (id: string) => Promise<unknown>;
 }) {
+  const rendered = useMemo(() => renderMarkdown(text), [text]);
   return (
     <div className="msg">
       <span className={`av ${role}`}>{role === 'agent' ? '◆' : <UserGlyph />}</span>
@@ -474,7 +476,7 @@ function MessageBubble({
           {role === 'agent' && text.trim() && <CopyButton text={text} />}
         </div>
         <div className={`bubble${role === 'agent' ? ' agent' : ''}`}>
-          <div className="c-prose">{renderMarkdown(text)}</div>
+          <div className="c-prose">{rendered}</div>
         </div>
         {proposals?.map((p) => (
           <ProposalCard
@@ -489,6 +491,6 @@ function MessageBubble({
       </div>
     </div>
   );
-}
+});
 
 const noop = async (): Promise<void> => undefined;

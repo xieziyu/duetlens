@@ -1,5 +1,6 @@
 import {
   Fragment,
+  memo,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -35,7 +36,10 @@ import {
   type FindMatch,
   type FindOptions,
 } from './diff-find';
-import { highlightLine, langOf } from './highlight';
+import { highlightLine, langOf, useHighlightLanguage } from './highlight';
+
+const EMPTY_FINDINGS: Finding[] = [];
+const EMPTY_DISCUSSIONS: Discussion[] = [];
 
 export type DiffView = 'unified' | 'split';
 
@@ -206,7 +210,7 @@ export interface DiffPaneProps {
  * 框选 / 行内 ＋ 发起 discussion。selection popover 与内联 composer 都由本组件托管;
  * 发起后交由 ReviewScreen 落库并在 Discussion 栏承载对话。
  */
-export function DiffPane(props: DiffPaneProps) {
+export const DiffPane = memo(function DiffPane(props: DiffPaneProps) {
   const fileActions = useFileActions();
   const {
     files,
@@ -408,7 +412,9 @@ export function DiffPane(props: DiffPaneProps) {
       const src = e.target as HTMLElement | null;
       if (syncing || !src?.classList?.contains('code-scroll')) return;
       syncing = true;
-      for (const el of pane.querySelectorAll<HTMLElement>('.code-scroll')) {
+      // 只同步同一文件内的分表,避免长 diff 跨文件遍历全部 DOM 触发布局抖动
+      const scope = src.closest('.diff-file') ?? pane;
+      for (const el of scope.querySelectorAll<HTMLElement>('.code-scroll')) {
         if (el !== src && el.scrollLeft !== src.scrollLeft) el.scrollLeft = src.scrollLeft;
       }
       requestAnimationFrame(() => {
@@ -503,21 +509,25 @@ export function DiffPane(props: DiffPaneProps) {
   // cur 不在依赖里:换当前项走下面的增量着色,重建全部 Range 太贵,而它正是 ⌘G 的热路径。
   const curRef = useRef(cur);
   curRef.current = cur;
+  // 只有前台活跃 tab 才读写全局 CSS.highlights,避免后台隐藏 tab 收到 finding 事件时误清前台 ⌘F 高亮
   useLayoutEffect(() => {
-    if (!ref.current) return;
+    if (!active || !ref.current) return;
     paintMatches(ref.current, matches, curRef.current);
-  }, [matches, props.view, props.collapsed, findings, composeAt, ctx]);
+  }, [active, matches, props.view, props.collapsed, findings, composeAt, ctx]);
 
   // 同一帧内两者都变时,上面那条(声明在先)已按新的 cur 画完,这里退化成空操作。
-  useLayoutEffect(() => paintCurrent(cur), [cur]);
+  useLayoutEffect(() => {
+    if (!active) return;
+    paintCurrent(cur);
+  }, [active, cur]);
 
   // 关掉即清空:检索词是纯导航态,下次 ⌘F 应当是干净的一次新检索(切 review 也走这条)
   useEffect(() => {
     if (findOpen) return;
     setQuery('');
-    clearMatches();
-  }, [findOpen]);
-  useEffect(() => clearMatches, []);
+    if (active) clearMatches();
+  }, [findOpen, active]);
+  useEffect(() => () => clearMatches(), []);
 
   // 跳到当前项。本 effect 也挂在 collapsed 上(展开后才滚得到),所以必须两处设防:
   //   1. 只在真的请求了跳转时动作(pendingReveal),否则用户手动折叠任何文件都会被当成跳转;
@@ -658,11 +668,57 @@ export function DiffPane(props: DiffPaneProps) {
     };
   }, [sel, active]);
 
-  const startCompose = (pick: AnchorPick) => {
+  const startCompose = useCallback((pick: AnchorPick) => {
     setSel(null);
     window.getSelection()?.removeAllRanges();
     setComposeAt({ pick });
-  };
+  }, []);
+
+  const composeAtRef = useRef(composeAt);
+  composeAtRef.current = composeAt;
+
+  const handleSendCompose = useCallback(
+    async (text: string) => {
+      const current = composeAtRef.current;
+      // 发起卡是这段原文唯一的落脚处,建线程成功了才关;失败由卡片自己报错并守住内容
+      if (current) await onStartDiscussion?.(current.pick.anchor, text);
+      setComposeAt(null);
+    },
+    [onStartDiscussion],
+  );
+
+  const handleCreateFinding = useCallback(
+    async (draft: NewFindingDraft) => {
+      const current = composeAtRef.current;
+      if (current) await onAddFinding?.(current.pick.anchor, draft);
+      setComposeAt(null);
+    },
+    [onAddFinding],
+  );
+
+  const handleCancelCompose = useCallback(() => setComposeAt(null), []);
+
+  const handleAddThread = useCallback(
+    (path: string, line: number, snippet: string) => {
+      startCompose({
+        anchor: { file: path, line, lineEnd: null },
+        placeLine: line,
+        label: `${basename(path)}:${line}`,
+        snippet,
+      });
+    },
+    [startCompose],
+  );
+
+  // 改动总量:左栏是逐文件的,整份 diff 的体量只有这里给
+  const totals = useMemo(
+    () =>
+      files.reduce(
+        (acc, f) => ({ a: acc.a + f.additions, d: acc.d + f.deletions }),
+        { a: 0, d: 0 },
+      ),
+    [files],
+  );
 
   if (files.length === 0 && absentByFile.size === 0) {
     return (
@@ -674,16 +730,10 @@ export function DiffPane(props: DiffPaneProps) {
     );
   }
 
-  // 改动总量:左栏是逐文件的,整份 diff 的体量只有这里给
-  const totals = files.reduce(
-    (acc, f) => ({ a: acc.a + f.additions, d: acc.d + f.deletions }),
-    { a: 0, d: 0 },
-  );
-
   return (
     // 检索条是 .diff-col 的绝对定位子元素,**不能**放进滚动容器:
     // 放进去它会随内容滚开,点上一处 / 下一处时搜索条自己先跑掉
-    <div className="diff-col">
+    <div className={`diff-col${findOpen ? ' finding' : ''}`}>
     <div className="diff pane" ref={ref} onMouseUp={onMouseUp} onClick={onCodeClick}>
       <div className="diff-bar">
         <span className="db-stat mono" title="本次改动总量">
@@ -697,8 +747,8 @@ export function DiffPane(props: DiffPaneProps) {
         <DiffFileView
           key={f.path}
           file={f}
-          findings={byFile.get(f.path) ?? []}
-          discussions={discByFile.get(f.path) ?? []}
+          findings={byFile.get(f.path) ?? EMPTY_FINDINGS}
+          discussions={discByFile.get(f.path) ?? EMPTY_DISCUSSIONS}
           onAnchorClick={onAnchorClick}
           focusFindingId={focusFindingId}
           currentRound={props.currentRound ?? 1}
@@ -710,34 +760,17 @@ export function DiffPane(props: DiffPaneProps) {
           viewed={props.viewed.has(f.path)}
           collapsed={props.collapsed.has(f.path)}
           collapseOnViewed={!!props.collapseOnViewed}
-          onToggleViewed={() => onToggleViewed(f.path)}
-          onToggleCollapsed={() => props.onToggleCollapsed(f.path)}
+          onToggleViewed={onToggleViewed}
+          onToggleCollapsed={props.onToggleCollapsed}
           fileLines={ctx.lines[f.path] ?? null}
           loadingCtx={!!ctx.loading[f.path]}
-          revealOf={(gapKey) => ctx.reveal[revealKey(f.path, gapKey)] ?? 0}
-          onExpand={(gap) => expand(f.path, gap)}
-          onAddThread={
-            canStart
-              ? (line, snippet) =>
-                  startCompose({
-                    anchor: { file: f.path, line, lineEnd: null },
-                    placeLine: line,
-                    label: `${basename(f.path)}:${line}`,
-                    snippet,
-                  })
-              : undefined
-          }
+          revealMap={ctx.reveal}
+          onExpand={expand}
+          onAddThread={canStart ? handleAddThread : undefined}
           compose={composeAt && composeAt.pick.anchor.file === f.path ? composeAt : null}
-          onSendCompose={async (text) => {
-            // 发起卡是这段原文唯一的落脚处,建线程成功了才关;失败由卡片自己报错并守住内容
-            if (composeAt) await onStartDiscussion?.(composeAt.pick.anchor, text);
-            setComposeAt(null);
-          }}
-          onCreateFinding={async (draft) => {
-            if (composeAt) await onAddFinding?.(composeAt.pick.anchor, draft);
-            setComposeAt(null);
-          }}
-          onCancelCompose={() => setComposeAt(null)}
+          onSendCompose={handleSendCompose}
+          onCreateFinding={handleCreateFinding}
+          onCancelCompose={handleCancelCompose}
           onComposeDraftChange={props.onComposeDraftChange}
         />
       ))}
@@ -785,7 +818,7 @@ export function DiffPane(props: DiffPaneProps) {
       )}
     </div>
   );
-}
+});
 
 /** 选中节点向上找到所在 diff 行 */
 function rowOf(node: Node | null): HTMLElement | null {
@@ -1041,7 +1074,7 @@ function GapExpander({
   );
 }
 
-function DiffFileView({
+const DiffFileView = memo(function DiffFileView({
   file,
   findings,
   discussions,
@@ -1066,7 +1099,7 @@ function DiffFileView({
   onComposeDraftChange,
   fileLines,
   loadingCtx,
-  revealOf,
+  revealMap,
   onExpand,
 }: {
   file: DiffFile;
@@ -1083,9 +1116,9 @@ function DiffFileView({
   viewed: boolean;
   collapsed: boolean;
   collapseOnViewed: boolean;
-  onToggleViewed: () => void;
-  onToggleCollapsed: () => void;
-  onAddThread?: (line: number, snippet: string) => void;
+  onToggleViewed: (path: string) => void;
+  onToggleCollapsed: (path: string) => void;
+  onAddThread?: (path: string, line: number, snippet: string) => void;
   compose: Compose | null;
   onSendCompose: (text: string) => void | Promise<void>;
   onCreateFinding: (draft: NewFindingDraft) => void | Promise<void>;
@@ -1094,8 +1127,8 @@ function DiffFileView({
   /** 以下四项由 DiffPane 托管:检索索引要看得到已展开的上下文,状态不能留在这里 */
   fileLines: string[] | null;
   loadingCtx: boolean;
-  revealOf: (gapKey: string) => number;
-  onExpand: (gap: Gap) => void;
+  revealMap: Record<string, number>;
+  onExpand: (path: string, gap: Gap) => void;
 }) {
   const fileActions = useFileActions();
   // 新侧存在的行号集合;锚点不在其中的 finding 归 off-diff
@@ -1130,16 +1163,32 @@ function DiffFileView({
       ? '标记已看并折叠,跳到下一个未看文件'
       : '标记已看';
 
-  const lang = useMemo(() => langOf(file.path), [file.path]);
-  const offDiff = findings.filter((f) => !newLines.has(f.line));
-  // 锚定 findings 按新侧行号分组
-  const byLine = new Map<number, Finding[]>();
-  for (const f of findings) {
-    if (!newLines.has(f.line)) continue;
-    const arr = byLine.get(f.line) ?? [];
-    arr.push(f);
-    byLine.set(f.line, arr);
-  }
+  const rawLang = useMemo(() => langOf(file.path), [file.path]);
+  // 折叠文件不急着拉语言包;展开时再按需加载并在就绪后重绘该文件
+  const langReady = useHighlightLanguage(collapsed ? null : rawLang);
+  const lang = langReady ? rawLang : null;
+
+  const { offDiff, byLine } = useMemo(() => {
+    const off: Finding[] = [];
+    const map = new Map<number, Finding[]>();
+    for (const f of findings) {
+      if (!newLines.has(f.line)) {
+        off.push(f);
+        continue;
+      }
+      const arr = map.get(f.line);
+      if (arr) arr.push(f);
+      else map.set(f.line, [f]);
+    }
+    return { offDiff: off, byLine: map };
+  }, [findings, newLines]);
+
+  const handleFileToggleViewed = useCallback(() => onToggleViewed(file.path), [onToggleViewed, file.path]);
+  const handleFileToggleCollapsed = useCallback(() => onToggleCollapsed(file.path), [onToggleCollapsed, file.path]);
+  const handleFileAddThread = useMemo(
+    () => (onAddThread ? (line: number, snippet: string) => onAddThread(file.path, line, snippet) : undefined),
+    [onAddThread, file.path],
+  );
 
   // 新增/删除文件整份即在 diff 里(无 diff 外上下文),不给展开控件以免留下点了无效的空条。
   const canExpand =
@@ -1154,9 +1203,9 @@ function DiffFileView({
         lang={lang}
         fileLines={fileLines}
         loading={loadingCtx}
-        revealed={revealOf(gap.key)}
-        onExpand={() => onExpand(gap)}
-        onAddThread={onAddThread}
+        revealed={revealMap[revealKey(file.path, gap.key)] ?? 0}
+        onExpand={() => onExpand(file.path, gap)}
+        onAddThread={handleFileAddThread}
         anchorByLine={anchorByLine}
         onAnchorClick={onAnchorClick}
       />
@@ -1222,7 +1271,7 @@ function DiffFileView({
               className={`fh-btn${viewed ? ' on' : ''}`}
               title={viewedTitle}
               aria-pressed={viewed}
-              onClick={onToggleViewed}
+              onClick={handleFileToggleViewed}
             >
               <span className="fb-box" aria-hidden="true">
                 <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2.2">
@@ -1236,7 +1285,7 @@ function DiffFileView({
               className="fh-btn"
               title={collapsed ? '展开文件内容' : '折叠文件内容'}
               aria-expanded={!collapsed}
-              onClick={onToggleCollapsed}
+              onClick={handleFileToggleCollapsed}
             >
               <span className="fb-ic" aria-hidden="true">{collapsed ? '+' : '−'}</span>
               <span className="fb-label">{collapsed ? '展开' : '折叠'}</span>
@@ -1285,7 +1334,7 @@ function DiffFileView({
                 onTriage={onTriage}
                 onUpdate={onUpdate}
                 onDiscussFinding={onDiscussFinding}
-                onAddThread={onAddThread}
+                onAddThread={handleFileAddThread}
                 composeLine={compose?.pick.placeLine ?? null}
                 composeNode={composeNode}
               />
@@ -1297,7 +1346,7 @@ function DiffFileView({
       )}
     </section>
   );
-}
+});
 
 interface CardSeg<T> {
   rows: T[];
@@ -1324,7 +1373,7 @@ function segmentByAnchor<T>(
 }
 
 /** 单个 hunk:在锚点行处把 code 表切段插内联卡 / composer(结构:table → 卡 → table)。 */
-function HunkView({
+const HunkView = memo(function HunkView({
   hunk,
   lang,
   byLine,
@@ -1355,11 +1404,32 @@ function HunkView({
   composeLine: number | null;
   composeNode: React.ReactNode;
 }) {
-  const textByNewLine = new Map<number, string>();
-  for (const l of hunk.lines) if (l.newLine != null) textByNewLine.set(l.newLine, l.text);
+  const textByNewLine = useMemo(() => {
+    const m = new Map<number, string>();
+    for (const l of hunk.lines) if (l.newLine != null) m.set(l.newLine, l.text);
+    return m;
+  }, [hunk.lines]);
+
+  const splitSegments = useMemo(() => {
+    if (view !== 'split') return null;
+    const shouldBreak = (anchor: number) => byLine.has(anchor) || anchor === composeLine;
+    return segmentByAnchor(
+      toSplitRows(hunk.lines).map((r) => ({ row: r, anchor: r.right?.newLine ?? null })),
+      shouldBreak,
+    );
+  }, [view, hunk.lines, byLine, composeLine]);
+
+  const unifiedSegments = useMemo(() => {
+    if (view === 'split') return null;
+    const shouldBreak = (anchor: number) => byLine.has(anchor) || anchor === composeLine;
+    return segmentByAnchor(
+      hunk.lines.map((l) => ({ row: l, anchor: l.newLine })),
+      shouldBreak,
+    );
+  }, [view, hunk.lines, byLine, composeLine]);
 
   const cards = (line: number | null) =>
-    (line != null ? byLine.get(line) ?? [] : []).map((f) => (
+    (line != null ? byLine.get(line) ?? EMPTY_FINDINGS : EMPTY_FINDINGS).map((f) => (
       <InlineCard
         key={f.id}
         finding={f}
@@ -1372,19 +1442,14 @@ function HunkView({
       />
     ));
 
-  const shouldBreak = (anchor: number) => byLine.has(anchor) || anchor === composeLine;
-
   return (
     <div className="hunk">
       <div className="hunk-label">
         @@ -{hunk.oldStart},{hunk.oldCount} +{hunk.newStart},{hunk.newCount} @@
         {hunk.section && <span className="ctx">{hunk.section}</span>}
       </div>
-      {view === 'split'
-        ? segmentByAnchor(
-            toSplitRows(hunk.lines).map((r) => ({ row: r, anchor: r.right?.newLine ?? null })),
-            shouldBreak,
-          ).map((seg, i) => (
+      {splitSegments
+        ? splitSegments.map((seg, i) => (
             <div key={i}>
               <div className="code-scroll">
                 <table className="code split">
@@ -1406,10 +1471,7 @@ function HunkView({
               {seg.endAnchor === composeLine && composeNode}
             </div>
           ))
-        : segmentByAnchor(
-            hunk.lines.map((l) => ({ row: l, anchor: l.newLine })),
-            shouldBreak,
-          ).map((seg, i) => (
+        : unifiedSegments?.map((seg, i) => (
             <div key={i}>
               <div className="code-scroll">
                 <table className="code unified">
@@ -1433,7 +1495,7 @@ function HunkView({
           ))}
     </div>
   );
-}
+});
 
 interface SplitPair {
   left: DiffLine | null;
@@ -1525,6 +1587,7 @@ function SplitCell({
   line,
   side,
   lang,
+  precomputedHtml,
   onAddThread,
   mark,
   onAnchorClick,
@@ -1532,6 +1595,7 @@ function SplitCell({
   line: DiffLine | null;
   side: 'old' | 'new';
   lang: string | null;
+  precomputedHtml?: string;
   onAddThread?: (line: number, snippet: string) => void;
   mark?: AnchorMark;
   onAnchorClick?: (mark: AnchorMark) => void;
@@ -1548,7 +1612,7 @@ function SplitCell({
   }
   const mod = side === 'new' && line.kind === 'add' ? ' add' : side === 'old' && line.kind === 'del' ? ' del' : '';
   const lineNo = side === 'new' ? line.newLine : line.oldLine;
-  const html = line.text === '' ? '&nbsp;' : highlightLine(line.text, lang);
+  const html = precomputedHtml ?? (line.text === '' ? '&nbsp;' : highlightLine(line.text, lang));
   return (
     <>
       <td
@@ -1582,13 +1646,21 @@ function SplitRow({
   onAnchorClick: (mark: AnchorMark) => void;
 }) {
   const mark = row.right?.newLine != null ? anchorByLine.get(row.right.newLine) : undefined;
+  // context 行左右同源:高亮算一次复用到双侧
+  const sharedHtml =
+    row.left && row.left === row.right
+      ? row.left.text === ''
+        ? '&nbsp;'
+        : highlightLine(row.left.text, lang)
+      : undefined;
   return (
     <tr className="row" data-new-line={row.right?.newLine ?? undefined}>
-      <SplitCell line={row.left} side="old" lang={lang} />
+      <SplitCell line={row.left} side="old" lang={lang} precomputedHtml={sharedHtml} />
       <SplitCell
         line={row.right}
         side="new"
         lang={lang}
+        precomputedHtml={sharedHtml}
         onAddThread={onAddThread}
         mark={mark}
         onAnchorClick={onAnchorClick}

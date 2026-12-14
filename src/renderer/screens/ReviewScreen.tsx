@@ -404,16 +404,16 @@ function ReviewPane({
   // 定位是「请求」不是「状态」:滚走之后再点同一处,值没变则 DiffPane 的定位 effect 不会重跑,
   // 于是那次点击落空。每发起一次定位就自增,让重复定位也带得动。
   const [focusFindingNonce, setFocusFindingNonce] = useState(0);
-  const requestFocusFinding = (id: string) => {
+  const requestFocusFinding = useCallback((id: string) => {
     setFocusFindingId(id);
     setFocusFindingNonce((n) => n + 1);
-  };
+  }, []);
   const [activePathNonce, setActivePathNonce] = useState(0);
   // 只给「用户要求跳过去」用;DiffPane 自己滚完回报的选中文件走 setActivePath,否则会再滚一次
-  const requestFocusFile = (path: string) => {
+  const requestFocusFile = useCallback((path: string) => {
     setActivePath(path);
     setActivePathNonce((n) => n + 1);
-  };
+  }, []);
   // 左栏文件检索:纯导航态不持久化;由屏持有才能在换 review 时清掉,并让 ⌘⇧F 把焦点甩进输入框
   const [fileQuery, setFileQuery] = useState('');
   const fileQueryRef = useRef<HTMLInputElement>(null);
@@ -450,46 +450,67 @@ function ReviewPane({
   const leftW = settings.leftWidth;
   const rightW = settings.rightWidth;
   const diffView = settings.defaultDiffView;
-  const setDiffView = (v: DiffView) => update({ defaultDiffView: v });
+  const setDiffView = useCallback((v: DiffView) => update({ defaultDiffView: v }), [update]);
+  const setFileListView = useCallback((v: UiSettings['fileListView']) => update({ fileListView: v }), [update]);
+  const onFindClose = useCallback(() => setFindNonce(0), []);
+  const onShowFailure = useCallback(() => setRevealFailure((n) => n + 1), []);
+  const onOpenHelp = useCallback(() => setHelpOpen(true), []);
   // per-file 已看/折叠 + 最近 tab:per-review 持久化态(后端 review_ui_state),挂载拉取 + 去抖写回
   const { viewed, collapsed, activeTab, onToggleViewed, onToggleCollapsed, expandFile, setActiveTab } =
     useReviewUiState(reviewId, settings.collapseViewedFiles);
   // tab 优先用该 review 记住的;无记忆时回落到全局默认偏好。切 tab 只写 per-review。
   const tab: RightTab = isRightTab(activeTab) ? activeTab : settings.defaultTab;
-  const setTab = (t: RightTab) => setActiveTab(t);
+  const setTab = useCallback((t: RightTab) => setActiveTab(t), [setActiveTab]);
 
   // 折叠的文件整段内容都不在 DOM 里,内联卡自然也没有 —— 任何跳到代码的动作都得先把它放出来,
   // 否则滚动落空、中栏停在上一处。展开与两处状态更新同批提交,effect 跑时卡片已经在了。
-  const revealFile = (path: string) => {
-    requestFocusFile(path);
-    expandFile(path);
-  };
+  const revealFile = useCallback(
+    (path: string) => {
+      requestFocusFile(path);
+      expandFile(path);
+    },
+    [requestFocusFile, expandFile],
+  );
 
-  const focusFinding = (f: Finding) => {
-    revealFile(f.file);
-    requestFocusFinding(f.id);
-    // 点 finding 亦选中其讨论线程,切到 Discussion 栏即见对话(不强制换 tab)
-    setActiveDiscussionId(f.discussionId);
-  };
+  const focusFinding = useCallback(
+    (f: Finding) => {
+      revealFile(f.file);
+      requestFocusFinding(f.id);
+      // 点 finding 亦选中其讨论线程,切到 Discussion 栏即见对话(不强制换 tab)
+      setActiveDiscussionId(f.discussionId);
+    },
+    [revealFile, requestFocusFinding],
+  );
 
   // 内联卡「追问」:选中该 finding 的承载线程并切到 Discussion 栏,composer 即刻可用。
   // 与 focusFinding 的区别只在强制换 tab —— 后者是定位,这里是明确要开聊。
-  const discussFinding = (f: Finding) => {
-    expandFile(f.file);
-    requestFocusFinding(f.id);
-    setActiveDiscussionId(f.discussionId);
-    setTab('discussion');
-  };
+  const discussFinding = useCallback(
+    (f: Finding) => {
+      expandFile(f.file);
+      requestFocusFinding(f.id);
+      setActiveDiscussionId(f.discussionId);
+      setTab('discussion');
+    },
+    [expandFile, requestFocusFinding, setTab],
+  );
 
-  const focusDiscussion = (id: string) => {
-    setActiveDiscussionId(id);
-    setTab('discussion');
-    // 选中不同 discussion 时同步把 diff 跳到其锚点代码(点 finding 卡走 focusFinding,此处覆盖列表选择)
-    const d = discussions.find((x) => x.id === id);
-    if (d?.file) revealFile(d.file);
-    const f = findings.find((x) => x.discussionId === id);
-    if (f) requestFocusFinding(f.id);
-  };
+  const discussionsRef = useRef(discussions);
+  discussionsRef.current = discussions;
+  const findingsRef = useRef(findings);
+  findingsRef.current = findings;
+
+  const focusDiscussion = useCallback(
+    (id: string) => {
+      setActiveDiscussionId(id);
+      setTab('discussion');
+      // 选中不同 discussion 时同步把 diff 跳到其锚点代码(点 finding 卡走 focusFinding,此处覆盖列表选择)
+      const d = discussionsRef.current.find((x) => x.id === id);
+      if (d?.file) revealFile(d.file);
+      const f = findingsRef.current.find((x) => x.discussionId === id);
+      if (f) requestFocusFinding(f.id);
+    },
+    [setTab, revealFile, requestFocusFinding],
+  );
 
   // 向某条 discussion 追问:先乐观上屏 user 气泡再显打字指示(否则 IPC/续接延迟会让「回复中」抢先出现),
   // 落库后权威 message 事件替换乐观占位。
@@ -1038,6 +1059,11 @@ function ReviewPane({
     ? sourceTitleRest(review.source, review.sourceRef, review.title, review.headRef)
     : '';
 
+  const statusRound = useMemo(
+    () => (unscanned ? null : roundSummary(rounds, currentRound)),
+    [unscanned, rounds, currentRound],
+  );
+
   // URL 解析与打开都在 main 侧(ref 可能只有 PR 号,需借 repoPath 推断仓库)
   const openInBrowser = useCallback(() => {
     if (!reviewId) return;
@@ -1224,7 +1250,7 @@ function ReviewPane({
             onQueryChange={setFileQuery}
             inputRef={fileQueryRef}
             view={settings.fileListView}
-            onViewChange={(v) => update({ fileListView: v })}
+            onViewChange={setFileListView}
           />
           )}
           <Resizer
@@ -1272,7 +1298,7 @@ function ReviewPane({
             onSelectFile={setActivePath}
             onExpandFile={expandFile}
             findNonce={findNonce}
-            onFindClose={() => setFindNonce(0)}
+            onFindClose={onFindClose}
             keysSuspended={modalOpen}
             onComposeDraftChange={setAnnotateDraft}
           />
@@ -1347,15 +1373,15 @@ function ReviewPane({
       <ReviewStatusBar
         status={status}
         unscanned={unscanned}
-        round={unscanned ? null : roundSummary(rounds, currentRound)}
+        round={statusRound}
         agent={review?.agent ?? 'codex'}
         model={review?.model ?? null}
         effort={review?.reasoningEffort ?? null}
         tokenUsage={unscanned ? null : tokenUsage}
         lastTool={unscanned ? null : lastTool}
         failureHint={failedRound ? describeRoundError(failedRound.errorKind, review?.agent).title : null}
-        onShowFailure={() => setRevealFailure((n) => n + 1)}
-        onOpenHelp={() => setHelpOpen(true)}
+        onShowFailure={onShowFailure}
+        onOpenHelp={onOpenHelp}
       />
     </div>
   );

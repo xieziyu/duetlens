@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useRef, useState, type RefObject } from 'react';
+import { Fragment, memo, useMemo, useRef, useState, type RefObject } from 'react';
 import type { DiffFile, FileStatus } from '@shared/diff';
 import type { Finding, UiSettings } from '@shared/domain';
 import { imeComposing } from '../../keys';
@@ -61,7 +61,7 @@ function groupByDir(hits: FileHit[]): DirGroup[] {
  * 每行:状态标记 + 文件名 + finding 徽标 + diffstat + viewed tick。树头显示「N 改动 · M 已看」。
  * 过滤只收窄这份列表,中栏 diff 仍是全量 —— 否则过滤态下会误判改动规模,右栏计数也跟着对不上。
  */
-export function FileTree({
+export const FileTree = memo(function FileTree({
   files,
   findings,
   activePath,
@@ -105,8 +105,9 @@ export function FileTree({
         : [],
     [view, shown, collapsed, filtering, findingCount, viewed],
   );
+  const flatGroups = useMemo(() => (view === 'flat' ? groupByDir(shown) : []), [view, shown]);
   // 已看进度是整份 review 的,不随过滤缩水
-  const viewedCount = files.filter((f) => viewed.has(f.path)).length;
+  const viewedCount = useMemo(() => files.reduce((n, f) => n + (viewed.has(f.path) ? 1 : 0), 0), [files, viewed]);
 
   const toggleDir = (path: string, deep: boolean) => {
     setCollapsed((prev) => {
@@ -237,7 +238,7 @@ export function FileTree({
               )}
             </div>
           )
-        : groupByDir(shown).map((g) => (
+        : flatGroups.map((g) => (
             <div className="group" key={g.dir || '/'}>
               {g.dir && (
                 <div className="dir" title={g.dir}>
@@ -252,7 +253,7 @@ export function FileTree({
           ))}
     </div>
   );
-}
+});
 
 function FileRow({
   hit: { file: f, hits },
