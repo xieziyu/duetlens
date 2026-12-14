@@ -14,20 +14,22 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import type { ZodError } from 'zod';
 import {
-  dismissFindingSchema,
   FINDING_CATEGORIES,
-  judgeFindingSchema,
-  reportFindingSchema,
   RESOLUTIONS_REQUIRING_NOTE,
-  resolveFindingSchema,
-  restoreFindingSchema,
   SUMMARY_FILES_LIMIT,
-  updateFindingSchema,
-  writeSummarySchema,
   type ProposalKind,
   type ProposalPatch,
   type TurnKind,
 } from '@shared/domain';
+import {
+  dismissFindingSchema,
+  judgeFindingSchema,
+  reportFindingSchema,
+  resolveFindingSchema,
+  restoreFindingSchema,
+  updateFindingSchema,
+  writeSummarySchema,
+} from '@shared/domain-schemas';
 import type { CodeSearchInput, CodeSearchResult } from '../source/source';
 import { APP_VERSION } from '@shared/version';
 import { MCP_ARG, MCP_SERVER_NAME, MCP_TOOL } from '@shared/mcp-contract';

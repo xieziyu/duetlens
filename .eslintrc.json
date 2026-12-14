@@ -13,7 +13,7 @@
     "plugin:import/typescript"
   ],
   "parser": "@typescript-eslint/parser",
-  "ignorePatterns": ["ds-bundle/", ".ds-sync/"],
+  "ignorePatterns": ["ds-bundle/", ".ds-sync/", "out/", "release/", "site/dist/", "src/backend/agent/codex/generated/"],
   "settings": {
     "import/resolver": {
       "typescript": {

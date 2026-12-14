@@ -16,12 +16,14 @@ import {
 } from '../src/backend/mcp/duetlens-mcp-server';
 import {
   isSummaryStale,
-  reportFindingSchema,
-  resolveFindingSchema,
   SUMMARY_FILES_LIMIT,
-  updateFindingSchema,
   type WriteSummaryInput,
 } from '../src/shared/domain';
+import {
+  reportFindingSchema,
+  resolveFindingSchema,
+  updateFindingSchema,
+} from '../src/shared/domain-schemas';
 
 const log = (m: string) => process.stdout.write(`[mcp] ${m}\n`);
 

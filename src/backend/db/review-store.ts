@@ -7,7 +7,6 @@ import {
   DEFAULT_UI_SETTINGS,
   isAutoClosedFixed,
   isStillPresent,
-  summaryFileSchema,
   SUMMARY_FILES_LIMIT,
   type AgentKind,
   type Discussion,
@@ -37,6 +36,7 @@ import {
   type UiSettings,
   type UpdateFindingInput,
 } from '@shared/domain';
+import { summaryFileSchema } from '@shared/domain-schemas';
 
 const now = () => Date.now();
 

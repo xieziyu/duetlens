@@ -10,11 +10,7 @@ import {
 } from '../mcp/duetlens-mcp-server';
 import {
   isAutoClosedFixed,
-  judgeFindingSchema,
   MACHINE_TURN_KINDS,
-  reportFindingSchema,
-  resolveFindingSchema,
-  updateFindingSchema,
   type Discussion,
   type Finding,
   type FindingProposal,
@@ -25,6 +21,12 @@ import {
   type TurnKind,
   type WriteSummaryInput,
 } from '@shared/domain';
+import {
+  judgeFindingSchema,
+  reportFindingSchema,
+  resolveFindingSchema,
+  updateFindingSchema,
+} from '@shared/domain-schemas';
 import { findDuplicate, isRestatedFinding } from '@shared/finding-dedupe';
 import {
   FOLLOWUP_REPLY_FAILED_CODE,

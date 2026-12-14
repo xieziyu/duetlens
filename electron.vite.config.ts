@@ -10,6 +10,7 @@ export default defineConfig({
   main: {
     define: appVersionDefine(__dirname),
     build: {
+      minify: 'esbuild',
       rollupOptions: {
         input: { index: path.resolve(__dirname, 'src/main.ts') },
       },
@@ -24,6 +25,7 @@ export default defineConfig({
   preload: {
     define: appVersionDefine(__dirname),
     build: {
+      minify: 'esbuild',
       rollupOptions: {
         input: { index: path.resolve(__dirname, 'src/preload.ts') },
       },
@@ -36,6 +38,8 @@ export default defineConfig({
   },
   renderer: mergeConfig(rendererConfig, {
     build: {
+      minify: 'esbuild',
+      cssMinify: true,
       rollupOptions: {
         input: { index: path.resolve(__dirname, 'index.html') },
       },
