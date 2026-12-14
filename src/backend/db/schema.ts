@@ -321,9 +321,22 @@ const V26 = `
 ALTER TABLE ui_settings ADD COLUMN default_editor TEXT;
 `;
 
+// 补齐高频查询与 FK 级联缺失的索引:消除 getFindingByDiscussion / clearMessages 全表扫描,
+// 以及列表查询按 created_at / updated_at 排序时的临时 B-Tree。
+const V27 = `
+CREATE INDEX IF NOT EXISTS idx_findings_discussion ON findings(discussion_id);
+CREATE INDEX IF NOT EXISTS idx_findings_review_created ON findings(review_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_discussions_review_created ON discussions(review_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_messages_discussion_created ON messages(discussion_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_proposals_review_created ON finding_proposals(review_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_proposals_message ON finding_proposals(message_id);
+CREATE INDEX IF NOT EXISTS idx_proposals_finding ON finding_proposals(finding_id);
+CREATE INDEX IF NOT EXISTS idx_reviews_parent_updated ON reviews(parent_review_id, updated_at DESC);
+`;
+
 const MIGRATIONS: string[] = [
   V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20,
-  V21, V22, V23, V24, V25, V26,
+  V21, V22, V23, V24, V25, V26, V27,
 ];
 
 export function migrate(db: Database): void {

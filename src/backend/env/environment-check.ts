@@ -11,6 +11,7 @@ import type {
   PiCheck,
 } from '@shared/environment';
 import { run } from '../source/exec';
+import { waitEnvReady } from './shell-env';
 import { checkGhAuth } from '../source/source-discovery';
 import { CodexAppServer } from '../agent/codex/codex-app-server';
 import { probePi } from '../agent/pi/pi-agent';
@@ -91,6 +92,7 @@ async function probeGh(): Promise<GhCheck> {
 }
 
 export async function checkEnvironment(deps: EnvironmentCheckDeps = {}): Promise<EnvironmentReport> {
+  await waitEnvReady();
   const codexBin = deps.codexBin || 'codex';
   const [codexVersion, piVersion] = await Promise.all([probeVersion(codexBin), probeVersion('pi')]);
   const codex: CodexCheck = codexVersion

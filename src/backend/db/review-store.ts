@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AgentErrorKind } from '@shared/agent-events';
 import type { RecentReview } from '@shared/ipc';
 import { isEditorId } from '@shared/editor';
+import type { Statement } from 'better-sqlite3';
 import type { DB } from './database';
 import {
   DEFAULT_UI_SETTINGS,
@@ -198,8 +199,9 @@ function toRound(r: RoundRow): ReviewRound {
 
 /** 同 parseStringList:坏值退化成空列表,不让一列脏 JSON 把整个 review 读不出来。 */
 function parseSummaryFiles(raw: string): SummaryFile[] {
+  if (!raw || raw === '[]') return [];
   try {
-    const v: unknown = JSON.parse(raw || '[]');
+    const v: unknown = JSON.parse(raw);
     if (!Array.isArray(v)) return [];
     return v.flatMap((x) => {
       const parsed = summaryFileSchema.safeParse(x);
@@ -212,9 +214,9 @@ function parseSummaryFiles(raw: string): SummaryFile[] {
 
 /** 手改过库或旧版本写坏都不该让整屏读不出来:非 JSON、非数组、混进非字符串,一律退化成空列表。 */
 function parseStringList(raw: unknown): string[] {
-  if (typeof raw !== 'string') return [];
+  if (typeof raw !== 'string' || !raw || raw === '[]') return [];
   try {
-    const v = JSON.parse(raw || '[]');
+    const v = JSON.parse(raw);
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
   } catch {
     return [];
@@ -314,7 +316,20 @@ function toMessage(r: MessageRow): Message {
  * 前端不本地臆造权威数据,一律经此落库后回推(见 docs/design/architecture.md 状态分层)。
  */
 export class ReviewStore {
+  private readonly stmts = new Map<string, Statement<unknown[]>>();
+  private uiSettingsCache: UiSettings | null = null;
+
   constructor(private readonly db: DB) {}
+
+  /** 复用已编译的 SQLite Statement,避免热路径反复解析与编译 SQL。 */
+  private stmt(sql: string): Statement<unknown[]> {
+    let s = this.stmts.get(sql);
+    if (!s) {
+      s = this.db.prepare(sql);
+      this.stmts.set(sql, s);
+    }
+    return s;
+  }
 
   // ---- reviews ----
   createReview(input: {
@@ -358,8 +373,7 @@ export class ReviewStore {
       created_at: ts,
       updated_at: ts,
     };
-    this.db
-      .prepare(
+    this.stmt(
         `INSERT INTO reviews (id, source, source_ref, base_ref, head_ref, parent_review_id, repo_path, agent, agent_session_id, model, reasoning_effort, intensity, title, status, summary_body, summary_files, summary_round, current_round, created_at, updated_at)
          VALUES (@id, @source, @source_ref, @base_ref, @head_ref, @parent_review_id, @repo_path, @agent, @agent_session_id, @model, @reasoning_effort, @intensity, @title, @status, @summary_body, @summary_files, @summary_round, @current_round, @created_at, @updated_at)`,
       )
@@ -368,15 +382,48 @@ export class ReviewStore {
   }
 
   getReview(id: string): Review | null {
-    const r = this.db.prepare('SELECT * FROM reviews WHERE id = ?').get(id) as ReviewRow | undefined;
+    const r = this.stmt('SELECT * FROM reviews WHERE id = ?').get(id) as ReviewRow | undefined;
     return r ? toReview(r) : null;
   }
 
   listReviews(): Review[] {
-    const rows = this.db
-      .prepare('SELECT * FROM reviews ORDER BY updated_at DESC')
+    const rows = this.stmt('SELECT * FROM reviews ORDER BY updated_at DESC')
       .all() as ReviewRow[];
     return rows.map(toReview);
+  }
+
+  listScanningReviews(): Review[] {
+    const rows = this.stmt(
+      `SELECT * FROM reviews
+       WHERE status = 'scanning'
+          OR id IN (SELECT review_id FROM review_rounds WHERE status = 'scanning')
+       ORDER BY updated_at DESC`,
+    ).all() as ReviewRow[];
+    return rows.map(toReview);
+  }
+
+  /** 批量统计一组 review 的 finding 计数,避免 listScopes / scopePending 逐条拉取完整 finding 正文。 */
+  countFindingsByReviews(
+    reviewIds: readonly string[],
+  ): Map<string, { kept: number; submitted: number; total: number }> {
+    const out = new Map<string, { kept: number; submitted: number; total: number }>();
+    if (!reviewIds.length) return out;
+    const placeholders = reviewIds.map(() => '?').join(',');
+    const rows = this.db
+      .prepare(
+        `SELECT review_id,
+                COUNT(*) AS total,
+                SUM(CASE WHEN triage <> 'dismiss' THEN 1 ELSE 0 END) AS kept,
+                SUM(CASE WHEN submission = 'submitted' THEN 1 ELSE 0 END) AS submitted
+         FROM findings
+         WHERE review_id IN (${placeholders})
+         GROUP BY review_id`,
+      )
+      .all(...reviewIds) as Array<{ review_id: string; total: number; kept: number; submitted: number }>;
+    for (const r of rows) {
+      out.set(r.review_id, { kept: r.kept, submitted: r.submitted, total: r.total });
+    }
+    return out;
   }
 
   /**
@@ -387,21 +434,47 @@ export class ReviewStore {
    * 否则一条 PR 上明明有 findings、行上却写着 0(它们都记在子行名下)。
    */
   listRecentReviews(): RecentReview[] {
-    const scope = "(f.review_id = r.id OR f.review_id IN (SELECT id FROM reviews WHERE parent_review_id = r.id))";
-    const rows = this.db
-      .prepare(
-        `SELECT r.*,
-            (SELECT COUNT(*) FROM findings f WHERE ${scope}) AS finding_count,
-            (SELECT COUNT(*) FROM discussions d WHERE d.kind = 'user'
-               AND (d.review_id = r.id OR d.review_id IN (SELECT id FROM reviews WHERE parent_review_id = r.id))) AS discussion_count,
-            (SELECT COUNT(*) FROM findings f WHERE f.submission = 'submitted' AND ${scope}) AS submitted_count,
-            (SELECT COUNT(*) FROM reviews c WHERE c.parent_review_id = r.id) AS scope_count,
-            (SELECT COUNT(*) FROM reviews c WHERE c.parent_review_id = r.id AND c.status = 'scanning') AS scanning_scope_count
-         FROM reviews r
-         WHERE r.parent_review_id IS NULL
-         ORDER BY r.updated_at DESC`,
-      )
-      .all() as (ReviewRow & {
+    const rows = this.stmt(
+      `WITH family AS (
+         SELECT id, COALESCE(parent_review_id, id) AS root_id
+         FROM reviews
+       ),
+       finding_agg AS (
+         SELECT fm.root_id,
+                COUNT(*) AS finding_count,
+                SUM(CASE WHEN f.submission = 'submitted' THEN 1 ELSE 0 END) AS submitted_count
+         FROM findings f
+         JOIN family fm ON fm.id = f.review_id
+         GROUP BY fm.root_id
+       ),
+       disc_agg AS (
+         SELECT fm.root_id, COUNT(*) AS discussion_count
+         FROM discussions d
+         JOIN family fm ON fm.id = d.review_id
+         WHERE d.kind = 'user'
+         GROUP BY fm.root_id
+       ),
+       scope_agg AS (
+         SELECT parent_review_id AS root_id,
+                COUNT(*) AS scope_count,
+                SUM(CASE WHEN status = 'scanning' THEN 1 ELSE 0 END) AS scanning_scope_count
+         FROM reviews
+         WHERE parent_review_id IS NOT NULL
+         GROUP BY parent_review_id
+       )
+       SELECT r.*,
+              COALESCE(fa.finding_count, 0) AS finding_count,
+              COALESCE(da.discussion_count, 0) AS discussion_count,
+              COALESCE(fa.submitted_count, 0) AS submitted_count,
+              COALESCE(sa.scope_count, 0) AS scope_count,
+              COALESCE(sa.scanning_scope_count, 0) AS scanning_scope_count
+       FROM reviews r
+       LEFT JOIN finding_agg fa ON fa.root_id = r.id
+       LEFT JOIN disc_agg da ON da.root_id = r.id
+       LEFT JOIN scope_agg sa ON sa.root_id = r.id
+       WHERE r.parent_review_id IS NULL
+       ORDER BY r.updated_at DESC`,
+    ).all() as (ReviewRow & {
       finding_count: number;
       discussion_count: number;
       submitted_count: number;
@@ -420,24 +493,21 @@ export class ReviewStore {
 
   /** 某容器下的全部提交范围(建出来的那些);未打开过的 commit 没有行,不在此列。 */
   listChildren(parentId: string): Review[] {
-    const rows = this.db
-      .prepare('SELECT * FROM reviews WHERE parent_review_id = ? ORDER BY created_at ASC')
+    const rows = this.stmt('SELECT * FROM reviews WHERE parent_review_id = ? ORDER BY created_at ASC')
       .all(parentId) as ReviewRow[];
     return rows.map(toReview);
   }
 
   /** 按被钉住的 sha 找已建出的范围行;没有即这个 commit 还没被打开过。 */
   getChildByHead(parentId: string, headRef: string): Review | null {
-    const r = this.db
-      .prepare('SELECT * FROM reviews WHERE parent_review_id = ? AND head_ref = ?')
+    const r = this.stmt('SELECT * FROM reviews WHERE parent_review_id = ? AND head_ref = ?')
       .get(parentId, headRef) as ReviewRow | undefined;
     return r ? toReview(r) : null;
   }
 
   /** 历史审核用过的本地仓库路径(去重、最近在前),供 PR 反推本地 clone 时优先比对与取扫描根。 */
   listRepoPaths(limit = 50): string[] {
-    const rows = this.db
-      .prepare(
+    const rows = this.stmt(
         `SELECT repo_path FROM reviews
          WHERE repo_path IS NOT NULL AND repo_path <> ''
          GROUP BY repo_path
@@ -456,17 +526,16 @@ export class ReviewStore {
    */
   deleteReview(id: string): void {
     this.db.transaction(() => {
-      const row = this.db.prepare('SELECT parent_review_id, head_ref FROM reviews WHERE id = ?').get(id) as
+      const row = this.stmt('SELECT parent_review_id, head_ref FROM reviews WHERE id = ?').get(id) as
         | { parent_review_id: string | null; head_ref: string | null }
         | undefined;
       if (row?.parent_review_id && row.head_ref) {
-        this.db
-          .prepare(
+        this.stmt(
             'UPDATE review_ui_state SET active_scope = NULL WHERE review_id = ? AND active_scope = ?',
           )
           .run(row.parent_review_id, row.head_ref);
       }
-      this.db.prepare('DELETE FROM reviews WHERE id = ?').run(id);
+      this.stmt('DELETE FROM reviews WHERE id = ?').run(id);
     })();
   }
 
@@ -478,8 +547,7 @@ export class ReviewStore {
    * 界面上没有任何地方解释得了。冒泡(见 touchReview)保证父行的时间不早于任何子行。
    */
   pruneReviewsBefore(cutoff: number): number {
-    return this.db
-      .prepare('DELETE FROM reviews WHERE updated_at < ? AND parent_review_id IS NULL')
+    return this.stmt('DELETE FROM reviews WHERE updated_at < ? AND parent_review_id IS NULL')
       .run(cutoff).changes;
   }
 
@@ -490,14 +558,13 @@ export class ReviewStore {
    * 提交范围会随着从不更新的 PR 容器一起过期,而容器一走,它自己也被级联带走。
    */
   private touchReview(reviewId: string, ts: number): void {
-    this.db.prepare('UPDATE reviews SET updated_at = ? WHERE id = ?').run(ts, reviewId);
+    this.stmt('UPDATE reviews SET updated_at = ? WHERE id = ?').run(ts, reviewId);
     this.touchParent(reviewId, ts);
   }
 
   /** 只推容器行;供那些自己已经写过 updated_at 的 UPDATE 补上冒泡。顶层行无父,空转。 */
   private touchParent(reviewId: string, ts: number): void {
-    this.db
-      .prepare('UPDATE reviews SET updated_at = ? WHERE id = (SELECT parent_review_id FROM reviews WHERE id = ?)')
+    this.stmt('UPDATE reviews SET updated_at = ? WHERE id = (SELECT parent_review_id FROM reviews WHERE id = ?)')
       .run(ts, reviewId);
   }
 
@@ -520,11 +587,11 @@ export class ReviewStore {
         'review' in scope
           ? scope.review
           : 'finding' in scope
-            ? (this.db.prepare('SELECT review_id FROM findings WHERE id = ?').get(scope.finding) as
+            ? (this.stmt('SELECT review_id FROM findings WHERE id = ?').get(scope.finding) as
                 | { review_id: string }
                 | undefined
               )?.review_id
-            : (this.db.prepare('SELECT review_id FROM discussions WHERE id = ?').get(scope.discussion) as
+            : (this.stmt('SELECT review_id FROM discussions WHERE id = ?').get(scope.discussion) as
                 | { review_id: string }
                 | undefined
               )?.review_id;
@@ -535,23 +602,27 @@ export class ReviewStore {
 
   setAgentSessionId(reviewId: string, threadId: string): void {
     const ts = now();
-    this.db
-      .prepare('UPDATE reviews SET agent_session_id = ?, updated_at = ? WHERE id = ?')
-      .run(threadId, ts, reviewId);
-    this.touchParent(reviewId, ts);
+    this.db.transaction(() => {
+      this.stmt('UPDATE reviews SET agent_session_id = ?, updated_at = ? WHERE id = ?').run(threadId, ts, reviewId);
+      this.touchParent(reviewId, ts);
+    })();
   }
 
   /** 记下 agent 侧实际生效的模型(用户未指定时由 thread 起会话后回填)。 */
   setReviewModel(reviewId: string, model: string): void {
     const ts = now();
-    this.db.prepare('UPDATE reviews SET model = ?, updated_at = ? WHERE id = ?').run(model, ts, reviewId);
-    this.touchParent(reviewId, ts);
+    this.db.transaction(() => {
+      this.stmt('UPDATE reviews SET model = ?, updated_at = ? WHERE id = ?').run(model, ts, reviewId);
+      this.touchParent(reviewId, ts);
+    })();
   }
 
   setReviewStatus(reviewId: string, status: ReviewStatus): void {
     const ts = now();
-    this.db.prepare('UPDATE reviews SET status = ?, updated_at = ? WHERE id = ?').run(status, ts, reviewId);
-    this.touchParent(reviewId, ts);
+    this.db.transaction(() => {
+      this.stmt('UPDATE reviews SET status = ?, updated_at = ? WHERE id = ?').run(status, ts, reviewId);
+      this.touchParent(reviewId, ts);
+    })();
   }
 
   /**
@@ -561,27 +632,26 @@ export class ReviewStore {
    */
   writeAgentSummary(reviewId: string, body: string, files: readonly SummaryFile[]): void {
     const ts = now();
-    this.db
-      .prepare(
+    this.db.transaction(() => {
+      this.stmt(
         'UPDATE reviews SET summary_body = ?, summary_files = ?, summary_round = current_round, updated_at = ? WHERE id = ?',
-      )
-      .run(body, JSON.stringify(files.slice(0, SUMMARY_FILES_LIMIT)), ts, reviewId);
-    this.touchParent(reviewId, ts);
+      ).run(body, JSON.stringify(files.slice(0, SUMMARY_FILES_LIMIT)), ts, reviewId);
+      this.touchParent(reviewId, ts);
+    })();
   }
 
   /** 调整审核强度(重跑时可改档;续接与后续轮次沿用)。 */
   setReviewIntensity(reviewId: string, intensity: Review['intensity']): void {
     const ts = now();
-    this.db
-      .prepare('UPDATE reviews SET intensity = ?, updated_at = ? WHERE id = ?')
-      .run(intensity, ts, reviewId);
-    this.touchParent(reviewId, ts);
+    this.db.transaction(() => {
+      this.stmt('UPDATE reviews SET intensity = ?, updated_at = ? WHERE id = ?').run(intensity, ts, reviewId);
+      this.touchParent(reviewId, ts);
+    })();
   }
 
   // ---- diff 缓存(unified 原文;renderer 侧解析成结构化 diff 渲染)----
   setDiff(reviewId: string, raw: string): void {
-    this.db
-      .prepare(
+    this.stmt(
         `INSERT INTO review_diffs (review_id, raw, created_at) VALUES (?, ?, ?)
          ON CONFLICT(review_id) DO UPDATE SET raw = excluded.raw, created_at = excluded.created_at`,
       )
@@ -589,7 +659,7 @@ export class ReviewStore {
   }
 
   getRawDiff(reviewId: string): string | null {
-    const r = this.db.prepare('SELECT raw FROM review_diffs WHERE review_id = ?').get(reviewId) as
+    const r = this.stmt('SELECT raw FROM review_diffs WHERE review_id = ?').get(reviewId) as
       | { raw: string }
       | undefined;
     return r?.raw ?? null;
@@ -631,8 +701,7 @@ export class ReviewStore {
       ended_at: null,
     };
     this.db.transaction(() => {
-      this.db
-        .prepare(
+      this.stmt(
           `INSERT INTO review_rounds (review_id, round, agent_session_id, head_sha, status, note, new_findings, fixed_count, suppressed_count, error_message, error_kind, changed_files, code_changed, started_at, ended_at)
            VALUES (@review_id, @round, @agent_session_id, @head_sha, @status, @note, @new_findings, @fixed_count, @suppressed_count, @error_message, @error_kind, @changed_files, @code_changed, @started_at, @ended_at)
            ON CONFLICT(review_id, round) DO UPDATE SET
@@ -648,8 +717,7 @@ export class ReviewStore {
              ended_at = NULL`,
         )
         .run(row);
-      this.db
-        .prepare('UPDATE reviews SET current_round = ?, updated_at = ? WHERE id = ?')
+      this.stmt('UPDATE reviews SET current_round = ?, updated_at = ? WHERE id = ?')
         .run(round, ts, reviewId);
       this.touchParent(reviewId, ts);
     })();
@@ -657,8 +725,7 @@ export class ReviewStore {
   }
 
   setRoundThreadId(reviewId: string, round: number, threadId: string): void {
-    this.db
-      .prepare('UPDATE review_rounds SET agent_session_id = ? WHERE review_id = ? AND round = ?')
+    this.stmt('UPDATE review_rounds SET agent_session_id = ? WHERE review_id = ? AND round = ?')
       .run(threadId, reviewId, round);
   }
 
@@ -675,8 +742,7 @@ export class ReviewStore {
       errorKind?: AgentErrorKind | null;
     } = {},
   ): ReviewRound | null {
-    this.db
-      .prepare(
+    this.stmt(
         `UPDATE review_rounds
             SET status = ?, ended_at = ?,
                 new_findings = COALESCE(?, new_findings),
@@ -701,23 +767,20 @@ export class ReviewStore {
 
   /** 累加本轮被抑制的重复上报数(每次命中即时 +1,不必等收轮)。 */
   bumpSuppressed(reviewId: string, round: number): void {
-    this.db
-      .prepare(
+    this.stmt(
         'UPDATE review_rounds SET suppressed_count = suppressed_count + 1 WHERE review_id = ? AND round = ?',
       )
       .run(reviewId, round);
   }
 
   getRound(reviewId: string, round: number): ReviewRound | null {
-    const r = this.db
-      .prepare('SELECT * FROM review_rounds WHERE review_id = ? AND round = ?')
+    const r = this.stmt('SELECT * FROM review_rounds WHERE review_id = ? AND round = ?')
       .get(reviewId, round) as RoundRow | undefined;
     return r ? toRound(r) : null;
   }
 
   listRounds(reviewId: string): ReviewRound[] {
-    const rows = this.db
-      .prepare('SELECT * FROM review_rounds WHERE review_id = ? ORDER BY round ASC')
+    const rows = this.stmt('SELECT * FROM review_rounds WHERE review_id = ? ORDER BY round ASC')
       .all(reviewId) as RoundRow[];
     return rows.map(toRound);
   }
@@ -738,14 +801,12 @@ export class ReviewStore {
     // 轮次由 review 当前轮推导,而非由调用方传入 —— 保证 agent / 手动 / 提升三条入口一致。
     const round = this.currentRound(reviewId);
     const insert = this.db.transaction(() => {
-      this.db
-        .prepare(
+      this.stmt(
           `INSERT INTO discussions (id, review_id, kind, origin, file, line, line_end, created_at)
            VALUES (?, ?, 'finding', ?, ?, ?, NULL, ?)`,
         )
         .run(discussionId, reviewId, origin, input.file, input.line, ts);
-      this.db
-        .prepare(
+      this.stmt(
           `INSERT INTO findings (id, review_id, discussion_id, origin, severity, category, title, body, file, line, suggestion, triage, dismiss_reason, submission, submitted_url, round, last_seen_round, resolution, resolution_note, origin_turn, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, 'unsubmitted', NULL, ?, ?, NULL, NULL, ?, ?, ?)`,
         )
@@ -775,14 +836,14 @@ export class ReviewStore {
 
   /** review 当前轮次;review 不存在时按第 1 轮兜底(调用方随后自会因外键失败)。 */
   private currentRound(reviewId: string): number {
-    const r = this.db.prepare('SELECT current_round FROM reviews WHERE id = ?').get(reviewId) as
+    const r = this.stmt('SELECT current_round FROM reviews WHERE id = ?').get(reviewId) as
       | { current_round: number }
       | undefined;
     return r?.current_round ?? 1;
   }
 
   getFinding(id: string): Finding | null {
-    const r = this.db.prepare('SELECT * FROM findings WHERE id = ?').get(id) as
+    const r = this.stmt('SELECT * FROM findings WHERE id = ?').get(id) as
       | FindingRow
       | undefined;
     return r ? toFinding(r) : null;
@@ -790,15 +851,14 @@ export class ReviewStore {
 
   /** 按承载 discussion 反查 finding(追问某条 finding 时定位其可编辑字段/id)。 */
   getFindingByDiscussion(discussionId: string): Finding | null {
-    const r = this.db.prepare('SELECT * FROM findings WHERE discussion_id = ?').get(discussionId) as
+    const r = this.stmt('SELECT * FROM findings WHERE discussion_id = ?').get(discussionId) as
       | FindingRow
       | undefined;
     return r ? toFinding(r) : null;
   }
 
   listFindings(reviewId: string): Finding[] {
-    const rows = this.db
-      .prepare('SELECT * FROM findings WHERE review_id = ? ORDER BY created_at ASC')
+    const rows = this.stmt('SELECT * FROM findings WHERE review_id = ? ORDER BY created_at ASC')
       .all(reviewId) as FindingRow[];
     return rows.map(toFinding);
   }
@@ -837,8 +897,7 @@ export class ReviewStore {
     // 与上面 resolutionNote 被作废是同一条规矩:改写即作废,不猜它是否仍然成立。
     const keepVerdict = !rewritten;
     this.withReviewTouch({ finding: input.findingId }, (ts) => {
-      this.db
-        .prepare(
+      this.stmt(
           `UPDATE findings
               SET severity = ?, category = ?, title = ?, body = ?, suggestion = ?,
                   resolution_note = ?, body_round = ?,
@@ -882,8 +941,7 @@ export class ReviewStore {
     if (!existing) return null;
     const round = this.currentRound(existing.reviewId);
     this.withReviewTouch({ finding: findingId }, (ts) => {
-      this.db
-        .prepare(
+      this.stmt(
           `UPDATE findings
               SET verdict = ?, verdict_note = ?, verdict_turn = ?, verdict_round = ?, updated_at = ?
             WHERE id = ?`,
@@ -936,8 +994,7 @@ export class ReviewStore {
   setTriage(findingId: string, triage: Triage, reason?: string | null): void {
     const dismissReason = triage === 'dismiss' ? (reason?.trim() || null) : null;
     this.withReviewTouch({ finding: findingId }, (ts) => {
-      this.db
-        .prepare(
+      this.stmt(
           'UPDATE findings SET triage = ?, dismiss_reason = ?, auto_closed = 0, updated_at = ? WHERE id = ?',
         )
         .run(triage, dismissReason, ts, findingId);
@@ -978,8 +1035,7 @@ export class ReviewStore {
         : prior.dismissReason;
     const autoClosed = autoDismiss ? 1 : restore ? 0 : Number(prior.autoClosed);
     this.withReviewTouch({ finding: findingId }, (ts) => {
-      this.db
-        .prepare(
+      this.stmt(
           `UPDATE findings
               SET resolution = ?, resolution_note = ?, last_seen_round = ?, updated_at = ?,
                   triage = ?, dismiss_reason = ?, auto_closed = ?
@@ -997,8 +1053,7 @@ export class ReviewStore {
    * 提交/导出的正文主体、复核追评)当成本轮新说明,把上一轮的话重新发给 author。
    */
   touchFindingSeen(findingId: string, round: number): void {
-    this.db
-      .prepare(
+    this.stmt(
         `UPDATE findings
             SET last_seen_round = ?, resolution = 'still_present', resolution_note = NULL, updated_at = ?
           WHERE id = ? AND last_seen_round < ?`,
@@ -1014,8 +1069,7 @@ export class ReviewStore {
     round: number | null = null,
   ): void {
     this.withReviewTouch({ finding: findingId }, (ts) => {
-      this.db
-        .prepare(
+      this.stmt(
           `UPDATE findings SET submission = ?, submitted_url = ?, submitted_round = ?, updated_at = ?
             WHERE id = ?`,
         )
@@ -1030,13 +1084,11 @@ export class ReviewStore {
   setFindingAnchor(findingId: string, line: number): void {
     this.withReviewTouch({ finding: findingId }, (ts) => {
       if (line > 0) {
-        this.db
-          .prepare('UPDATE findings SET line = ?, anchor_dropped = 0, updated_at = ? WHERE id = ?')
+        this.stmt('UPDATE findings SET line = ?, anchor_dropped = 0, updated_at = ? WHERE id = ?')
           .run(line, ts, findingId);
         return;
       }
-      this.db
-        .prepare('UPDATE findings SET anchor_dropped = 1, updated_at = ? WHERE id = ?')
+      this.stmt('UPDATE findings SET anchor_dropped = 1, updated_at = ? WHERE id = ?')
         .run(ts, findingId);
     });
   }
@@ -1049,8 +1101,7 @@ export class ReviewStore {
   ): Discussion {
     const id = randomUUID();
     const ts = this.withReviewTouch({ review: reviewId }, (writeTs) => {
-      this.db
-        .prepare(
+      this.stmt(
           `INSERT INTO discussions (id, review_id, kind, origin, file, line, line_end, created_at)
            VALUES (?, ?, 'user', 'manual', ?, ?, ?, ?)`,
         )
@@ -1088,11 +1139,9 @@ export class ReviewStore {
     const findingId = randomUUID();
     const round = this.currentRound(disc.reviewId);
     const run = this.db.transaction(() => {
-      this.db
-        .prepare(`UPDATE discussions SET kind = 'finding', origin = 'promoted' WHERE id = ?`)
+      this.stmt(`UPDATE discussions SET kind = 'finding', origin = 'promoted' WHERE id = ?`)
         .run(discussionId);
-      this.db
-        .prepare(
+      this.stmt(
           `INSERT INTO findings (id, review_id, discussion_id, origin, severity, category, title, body, file, line, suggestion, triage, dismiss_reason, submission, submitted_url, round, last_seen_round, resolution, resolution_note, created_at, updated_at)
            VALUES (?, ?, ?, 'promoted', ?, ?, ?, ?, ?, ?, ?, 'open', NULL, 'unsubmitted', NULL, ?, ?, NULL, NULL, ?, ?)`,
         )
@@ -1119,15 +1168,14 @@ export class ReviewStore {
   }
 
   getDiscussion(id: string): Discussion | null {
-    const r = this.db.prepare('SELECT * FROM discussions WHERE id = ?').get(id) as
+    const r = this.stmt('SELECT * FROM discussions WHERE id = ?').get(id) as
       | DiscussionRow
       | undefined;
     return r ? toDiscussion(r) : null;
   }
 
   listDiscussions(reviewId: string): Discussion[] {
-    const rows = this.db
-      .prepare('SELECT * FROM discussions WHERE review_id = ? ORDER BY created_at ASC')
+    const rows = this.stmt('SELECT * FROM discussions WHERE review_id = ? ORDER BY created_at ASC')
       .all(reviewId) as DiscussionRow[];
     return rows.map(toDiscussion);
   }
@@ -1135,8 +1183,7 @@ export class ReviewStore {
   addMessage(discussionId: string, role: MessageRole, text: string): Message {
     const id = randomUUID();
     const ts = this.withReviewTouch({ discussion: discussionId }, (writeTs) => {
-      this.db
-        .prepare('INSERT INTO messages (id, discussion_id, role, text, created_at) VALUES (?, ?, ?, ?, ?)')
+      this.stmt('INSERT INTO messages (id, discussion_id, role, text, created_at) VALUES (?, ?, ?, ?, ?)')
         .run(id, discussionId, role, text, writeTs);
       return writeTs;
     });
@@ -1144,8 +1191,7 @@ export class ReviewStore {
   }
 
   listMessages(discussionId: string): Message[] {
-    const rows = this.db
-      .prepare('SELECT * FROM messages WHERE discussion_id = ? ORDER BY created_at ASC')
+    const rows = this.stmt('SELECT * FROM messages WHERE discussion_id = ? ORDER BY created_at ASC')
       .all(discussionId) as MessageRow[];
     return rows.map(toMessage);
   }
@@ -1153,7 +1199,7 @@ export class ReviewStore {
   /** 清空一条 discussion 的往来消息(discussion / finding 锚点保留),用于重开讨论。 */
   clearMessages(discussionId: string): void {
     this.withReviewTouch({ discussion: discussionId }, () => {
-      this.db.prepare('DELETE FROM messages WHERE discussion_id = ?').run(discussionId);
+      this.stmt('DELETE FROM messages WHERE discussion_id = ?').run(discussionId);
     });
   }
 
@@ -1184,8 +1230,7 @@ export class ReviewStore {
   }): FindingProposal {
     const id = randomUUID();
     this.withReviewTouch({ discussion: input.discussionId }, (ts) => {
-      this.db
-        .prepare(
+      this.stmt(
           `INSERT INTO finding_proposals (id, review_id, discussion_id, message_id, finding_id, kind, patch, before_snapshot, base_updated_at, status, created_at, resolved_at)
            VALUES (?, ?, ?, NULL, ?, ?, ?, NULL, ?, 'pending', ?, NULL)`,
         )
@@ -1204,15 +1249,14 @@ export class ReviewStore {
   }
 
   getProposal(id: string): FindingProposal | null {
-    const r = this.db.prepare('SELECT * FROM finding_proposals WHERE id = ?').get(id) as
+    const r = this.stmt('SELECT * FROM finding_proposals WHERE id = ?').get(id) as
       | ProposalRow
       | undefined;
     return r ? toProposal(r) : null;
   }
 
   listProposals(reviewId: string): FindingProposal[] {
-    const rows = this.db
-      .prepare('SELECT * FROM finding_proposals WHERE review_id = ? ORDER BY created_at ASC')
+    const rows = this.stmt('SELECT * FROM finding_proposals WHERE review_id = ? ORDER BY created_at ASC')
       .all(reviewId) as ProposalRow[];
     return rows.map(toProposal);
   }
@@ -1223,7 +1267,7 @@ export class ReviewStore {
    */
   attachProposalsToMessage(ids: readonly string[], messageId: string): void {
     if (ids.length === 0) return;
-    const stmt = this.db.prepare('UPDATE finding_proposals SET message_id = ? WHERE id = ?');
+    const stmt = this.stmt('UPDATE finding_proposals SET message_id = ? WHERE id = ?');
     this.db.transaction(() => {
       for (const id of ids) stmt.run(messageId, id);
     })();
@@ -1243,8 +1287,7 @@ export class ReviewStore {
     const existing = this.getProposal(id);
     if (!existing) return null;
     this.withReviewTouch({ discussion: existing.discussionId }, (ts) => {
-      this.db
-        .prepare(
+      this.stmt(
           `UPDATE finding_proposals
               SET status = ?, resolved_at = ?,
                   before_snapshot = COALESCE(?, before_snapshot),
@@ -1274,8 +1317,7 @@ export class ReviewStore {
     snapshot: { triage: Triage; dismissReason: string | null; autoClosed: boolean },
   ): void {
     this.withReviewTouch({ finding: findingId }, (ts) => {
-      this.db
-        .prepare(
+      this.stmt(
           'UPDATE findings SET triage = ?, dismiss_reason = ?, auto_closed = ?, updated_at = ? WHERE id = ?',
         )
         .run(
@@ -1290,85 +1332,89 @@ export class ReviewStore {
 
   // ---- UI 状态 ----
   getUiSettings(): UiSettings {
-    const r = this.db.prepare('SELECT * FROM ui_settings WHERE id = 1').get() as
+    if (this.uiSettingsCache) {
+      return { ...this.uiSettingsCache, openReviewIds: [...this.uiSettingsCache.openReviewIds] };
+    }
+    const r = this.stmt('SELECT * FROM ui_settings WHERE id = 1').get() as
       | Record<string, unknown>
       | undefined;
-    if (!r) return { ...DEFAULT_UI_SETTINGS };
-    return {
-      dataMode: r.data_mode as UiSettings['dataMode'],
-      dataTheme: r.data_theme as UiSettings['dataTheme'],
-      leftWidth: r.left_width as number,
-      rightWidth: r.right_width as number,
-      defaultTab: r.default_tab as UiSettings['defaultTab'],
-      defaultDiffView: r.default_diff_view as UiSettings['defaultDiffView'],
-      defaultEditor: isEditorId(r.default_editor) ? r.default_editor : DEFAULT_UI_SETTINGS.defaultEditor,
-      fileListView: (r.file_list_view as UiSettings['fileListView'] | null) ?? DEFAULT_UI_SETTINGS.fileListView,
-      defaultSource: (r.default_source as UiSettings['defaultSource'] | null) ?? DEFAULT_UI_SETTINGS.defaultSource,
-      lastRepoPath: (r.last_repo_path as string | null) ?? DEFAULT_UI_SETTINGS.lastRepoPath,
-      findingsGrouping:
-        (r.findings_grouping as UiSettings['findingsGrouping'] | null) ?? DEFAULT_UI_SETTINGS.findingsGrouping,
-      collapseViewedFiles:
-        r.collapse_viewed == null ? DEFAULT_UI_SETTINGS.collapseViewedFiles : !!r.collapse_viewed,
-      defaultAgent: (r.default_agent as UiSettings['defaultAgent'] | null) ?? DEFAULT_UI_SETTINGS.defaultAgent,
-      defaultModel: (r.default_model as string | null) ?? DEFAULT_UI_SETTINGS.defaultModel,
-      piDefaultModel: (r.pi_default_model as string | null) ?? DEFAULT_UI_SETTINGS.piDefaultModel,
-      defaultEffort: (r.default_effort as UiSettings['defaultEffort'] | null) ?? DEFAULT_UI_SETTINGS.defaultEffort,
-      defaultIntensity:
-        (r.default_intensity as UiSettings['defaultIntensity'] | null) ?? DEFAULT_UI_SETTINGS.defaultIntensity,
-      notifyOnComplete:
-        r.notify_on_complete == null ? DEFAULT_UI_SETTINGS.notifyOnComplete : !!r.notify_on_complete,
-      codexPath: (r.codex_path as string | null) ?? DEFAULT_UI_SETTINGS.codexPath,
-      piPath: (r.pi_path as string | null) ?? DEFAULT_UI_SETTINGS.piPath,
-      ghPath: (r.gh_path as string | null) ?? DEFAULT_UI_SETTINGS.ghPath,
-      openReviewIds: parseStringList(r.open_review_ids),
-      activeReviewId: (r.active_review_id as string | null) ?? DEFAULT_UI_SETTINGS.activeReviewId,
-    };
+    const loaded: UiSettings = !r
+      ? { ...DEFAULT_UI_SETTINGS, openReviewIds: [...DEFAULT_UI_SETTINGS.openReviewIds] }
+      : {
+          dataMode: r.data_mode as UiSettings['dataMode'],
+          dataTheme: r.data_theme as UiSettings['dataTheme'],
+          leftWidth: r.left_width as number,
+          rightWidth: r.right_width as number,
+          defaultTab: r.default_tab as UiSettings['defaultTab'],
+          defaultDiffView: r.default_diff_view as UiSettings['defaultDiffView'],
+          defaultEditor: isEditorId(r.default_editor) ? r.default_editor : DEFAULT_UI_SETTINGS.defaultEditor,
+          fileListView: (r.file_list_view as UiSettings['fileListView'] | null) ?? DEFAULT_UI_SETTINGS.fileListView,
+          defaultSource: (r.default_source as UiSettings['defaultSource'] | null) ?? DEFAULT_UI_SETTINGS.defaultSource,
+          lastRepoPath: (r.last_repo_path as string | null) ?? DEFAULT_UI_SETTINGS.lastRepoPath,
+          findingsGrouping:
+            (r.findings_grouping as UiSettings['findingsGrouping'] | null) ?? DEFAULT_UI_SETTINGS.findingsGrouping,
+          collapseViewedFiles:
+            r.collapse_viewed == null ? DEFAULT_UI_SETTINGS.collapseViewedFiles : !!r.collapse_viewed,
+          defaultAgent: (r.default_agent as UiSettings['defaultAgent'] | null) ?? DEFAULT_UI_SETTINGS.defaultAgent,
+          defaultModel: (r.default_model as string | null) ?? DEFAULT_UI_SETTINGS.defaultModel,
+          piDefaultModel: (r.pi_default_model as string | null) ?? DEFAULT_UI_SETTINGS.piDefaultModel,
+          defaultEffort: (r.default_effort as UiSettings['defaultEffort'] | null) ?? DEFAULT_UI_SETTINGS.defaultEffort,
+          defaultIntensity:
+            (r.default_intensity as UiSettings['defaultIntensity'] | null) ?? DEFAULT_UI_SETTINGS.defaultIntensity,
+          notifyOnComplete:
+            r.notify_on_complete == null ? DEFAULT_UI_SETTINGS.notifyOnComplete : !!r.notify_on_complete,
+          codexPath: (r.codex_path as string | null) ?? DEFAULT_UI_SETTINGS.codexPath,
+          piPath: (r.pi_path as string | null) ?? DEFAULT_UI_SETTINGS.piPath,
+          ghPath: (r.gh_path as string | null) ?? DEFAULT_UI_SETTINGS.ghPath,
+          openReviewIds: parseStringList(r.open_review_ids),
+          activeReviewId: (r.active_review_id as string | null) ?? DEFAULT_UI_SETTINGS.activeReviewId,
+        };
+    this.uiSettingsCache = loaded;
+    return { ...loaded, openReviewIds: [...loaded.openReviewIds] };
   }
 
   saveUiSettings(s: UiSettings): void {
-    this.db
-      .prepare(
-        `INSERT INTO ui_settings (id, data_mode, data_theme, left_width, right_width, default_tab, default_diff_view, default_editor, file_list_view, default_source, last_repo_path, findings_grouping, collapse_viewed, default_agent, default_model, pi_default_model, default_effort, default_intensity, notify_on_complete, codex_path, pi_path, gh_path, open_review_ids, active_review_id)
-         VALUES (1, @dataMode, @dataTheme, @leftWidth, @rightWidth, @defaultTab, @defaultDiffView, @defaultEditor, @fileListView, @defaultSource, @lastRepoPath, @findingsGrouping, @collapseViewedFiles, @defaultAgent, @defaultModel, @piDefaultModel, @defaultEffort, @defaultIntensity, @notifyOnComplete, @codexPath, @piPath, @ghPath, @openReviewIds, @activeReviewId)
-         ON CONFLICT(id) DO UPDATE SET
-           data_mode = @dataMode, data_theme = @dataTheme, left_width = @leftWidth,
-           right_width = @rightWidth, default_tab = @defaultTab, default_diff_view = @defaultDiffView,
-           default_editor = @defaultEditor, file_list_view = @fileListView,
-           default_source = @defaultSource, last_repo_path = @lastRepoPath,
-           findings_grouping = @findingsGrouping, collapse_viewed = @collapseViewedFiles,
-           default_agent = @defaultAgent, default_model = @defaultModel, pi_default_model = @piDefaultModel,
-           default_effort = @defaultEffort, default_intensity = @defaultIntensity,
-           notify_on_complete = @notifyOnComplete, codex_path = @codexPath, pi_path = @piPath, gh_path = @ghPath,
-           open_review_ids = @openReviewIds, active_review_id = @activeReviewId`,
-      )
+    const normalizedEditor = isEditorId(s.defaultEditor) ? s.defaultEditor : DEFAULT_UI_SETTINGS.defaultEditor;
+    const openReviewIds = [...(s.openReviewIds ?? [])];
+    this.stmt(
+      `INSERT INTO ui_settings (id, data_mode, data_theme, left_width, right_width, default_tab, default_diff_view, default_editor, file_list_view, default_source, last_repo_path, findings_grouping, collapse_viewed, default_agent, default_model, pi_default_model, default_effort, default_intensity, notify_on_complete, codex_path, pi_path, gh_path, open_review_ids, active_review_id)
+       VALUES (1, @dataMode, @dataTheme, @leftWidth, @rightWidth, @defaultTab, @defaultDiffView, @defaultEditor, @fileListView, @defaultSource, @lastRepoPath, @findingsGrouping, @collapseViewedFiles, @defaultAgent, @defaultModel, @piDefaultModel, @defaultEffort, @defaultIntensity, @notifyOnComplete, @codexPath, @piPath, @ghPath, @openReviewIds, @activeReviewId)
+       ON CONFLICT(id) DO UPDATE SET
+         data_mode = @dataMode, data_theme = @dataTheme, left_width = @leftWidth,
+         right_width = @rightWidth, default_tab = @defaultTab, default_diff_view = @defaultDiffView,
+         default_editor = @defaultEditor, file_list_view = @fileListView,
+         default_source = @defaultSource, last_repo_path = @lastRepoPath,
+         findings_grouping = @findingsGrouping, collapse_viewed = @collapseViewedFiles,
+         default_agent = @defaultAgent, default_model = @defaultModel, pi_default_model = @piDefaultModel,
+         default_effort = @defaultEffort, default_intensity = @defaultIntensity,
+         notify_on_complete = @notifyOnComplete, codex_path = @codexPath, pi_path = @piPath, gh_path = @ghPath,
+         open_review_ids = @openReviewIds, active_review_id = @activeReviewId`,
+    )
       // SQLite 既不能绑定 boolean 也不能绑定数组:布尔转 0/1,列表转 JSON
       .run({
         ...s,
-        defaultEditor: isEditorId(s.defaultEditor) ? s.defaultEditor : DEFAULT_UI_SETTINGS.defaultEditor,
+        defaultEditor: normalizedEditor,
         collapseViewedFiles: s.collapseViewedFiles ? 1 : 0,
         notifyOnComplete: s.notifyOnComplete ? 1 : 0,
-        openReviewIds: JSON.stringify(s.openReviewIds ?? []),
+        openReviewIds: JSON.stringify(openReviewIds),
       });
+    this.uiSettingsCache = {
+      ...s,
+      defaultEditor: normalizedEditor,
+      openReviewIds,
+    };
   }
 
   getReviewUiState(reviewId: string): ReviewUiState {
-    const r = this.db
-      .prepare('SELECT viewed_files, last_active_tab FROM review_ui_state WHERE review_id = ?')
-      .get(reviewId) as { viewed_files: string; last_active_tab: string | null } | undefined;
+    const r = this.stmt('SELECT viewed_files, last_active_tab FROM review_ui_state WHERE review_id = ?').get(
+      reviewId,
+    ) as { viewed_files: string; last_active_tab: string | null } | undefined;
     if (!r) return { ...DEFAULT_REVIEW_UI_STATE };
-    let viewedFiles: string[] = [];
-    try {
-      const parsed = JSON.parse(r.viewed_files);
-      if (Array.isArray(parsed)) viewedFiles = parsed.filter((x): x is string => typeof x === 'string');
-    } catch {
-      // 落库 JSON 损坏 → 降级为空进度,不阻断
-    }
-    return { viewedFiles, lastActiveTab: r.last_active_tab };
+    return { viewedFiles: parseStringList(r.viewed_files), lastActiveTab: r.last_active_tab };
   }
 
   saveReviewUiState(reviewId: string, state: ReviewUiState): void {
-    this.db
-      .prepare(
+    this.stmt(
         `INSERT INTO review_ui_state (review_id, viewed_files, last_active_tab)
          VALUES (@reviewId, @viewedFiles, @lastActiveTab)
          ON CONFLICT(review_id) DO UPDATE SET
@@ -1388,15 +1434,13 @@ export class ReviewStore {
    * 切换前 400ms 内碰过「已看」的话,那次滞后的 flush 会拿着切换前的快照把刚切好的范围写回去。
    */
   getActiveScope(reviewId: string): string | null {
-    const r = this.db
-      .prepare('SELECT active_scope FROM review_ui_state WHERE review_id = ?')
+    const r = this.stmt('SELECT active_scope FROM review_ui_state WHERE review_id = ?')
       .get(reviewId) as { active_scope: string | null } | undefined;
     return r?.active_scope ?? null;
   }
 
   setActiveScope(reviewId: string, scope: string | null): void {
-    this.db
-      .prepare(
+    this.stmt(
         `INSERT INTO review_ui_state (review_id, viewed_files, last_active_tab, active_scope)
          VALUES (@reviewId, '[]', NULL, @scope)
          ON CONFLICT(review_id) DO UPDATE SET active_scope = @scope`,

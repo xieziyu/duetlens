@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { CodexAppServer } from './codex-app-server';
 import { APP_VERSION } from '@shared/version';
+import { waitEnvReady } from '../../env/shell-env';
 import {
   CodexItemType,
   CodexNotification,
@@ -148,6 +149,7 @@ export class CodexAgent extends EventEmitter implements ConversationalAgent {
    * 不注入 MCP、不起 thread、不发 turn,故不烧 token;复用本机 codex 登录态。
    */
   static async listModels(opts: CodexAgentOptions = {}): Promise<CodexModel[]> {
+    await waitEnvReady();
     const server = new CodexAppServer({ codexBin: opts.codexBin, codexHome: opts.codexHome, onLog: opts.onLog });
     const failed = server.failure();
     const guard = <T>(p: Promise<T>): Promise<T> => Promise.race([p, failed]);
@@ -220,6 +222,7 @@ export class CodexAgent extends EventEmitter implements ConversationalAgent {
    * 「connection closed」,真正的原因(spawn ENOENT)在 failure 里。
    */
   private async launchServer(mcpToken?: string): Promise<void> {
+    await waitEnvReady();
     const failed = this.server.failure();
     this.server.start(mcpToken ? { [MCP_TOKEN_ENV]: mcpToken } : undefined);
     await Promise.race([this.server.initialize({ name: 'duetlens', version: APP_VERSION }), failed]);

@@ -104,14 +104,13 @@ export function realWorktreePath(tree: ButWorktreePath): Promise<string | null> 
 type CheckoutResult = { ok: true; repoPath: string } | { ok: false; message: string };
 
 export async function resolveGitButlerCheckout(repoPath: string, branch: string): Promise<CheckoutResult> {
-  const status = await readGitButlerStatus(repoPath);
+  const [status, paths] = await Promise.all([readGitButlerStatus(repoPath), readGitButlerWorktrees(repoPath)]);
   if (!status) return { ok: false, message: '无法读取 GitButler 工作区状态' };
 
   const ref = `refs/heads/${branch}`;
   const worktree = status.worktrees?.find((tree) =>
     tree.reference === ref || tree.branches?.some((item) => item.name === branch),
   );
-  const paths = await readGitButlerWorktrees(repoPath);
   // Worktree 的路径条目只带栈顶 ref，较下层的分支归属从 status 取。
   const active = paths.kind === 'available'
     ? paths.active.find((tree) => worktree

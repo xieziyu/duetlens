@@ -11,10 +11,37 @@ import { run } from './exec';
  */
 export const BASE_ORDER = ['origin/main', 'origin/master', 'main', 'master', 'develop'];
 
+/** 按 {@link BASE_ORDER} 从已知 ref 集合里挑第一条(供已有 for-each-ref 结果的调用方复用,避免重复 spawn)。 */
+export function pickBaseFromRefs(refs: ReadonlySet<string>): string | null {
+  for (const b of BASE_ORDER) {
+    if (hasNamedRef(refs, b)) return b;
+  }
+  return null;
+}
+
+/** `refs` 为 `git for-each-ref --format=%(refname)` 的完整 ref 名集合。 */
+export function hasNamedRef(refs: ReadonlySet<string>, shortName: string): boolean {
+  if (refs.has(shortName)) return true;
+  if (shortName.includes('/')) {
+    return refs.has(`refs/remotes/${shortName}`) || refs.has(`refs/heads/${shortName}`);
+  }
+  return refs.has(`refs/heads/${shortName}`) || refs.has(`refs/tags/${shortName}`);
+}
+
 /** 按 {@link BASE_ORDER} 取第一条存在的 ref;都不存在则回落到根提交(全量审)。 */
 export async function detectBaseRef(repo: string): Promise<string> {
-  for (const b of BASE_ORDER) {
-    if (await refExists(repo, b)) return b;
+  try {
+    const raw = await run('git', [
+      '-C', repo, 'for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes', 'refs/tags',
+    ]);
+    const refs = new Set(raw.split('\n').filter(Boolean));
+    const hit = pickBaseFromRefs(refs);
+    if (hit) return hit;
+  } catch {
+    // 非标准 ref 布局时退回逐条 rev-parse
+    for (const b of BASE_ORDER) {
+      if (await refExists(repo, b)) return b;
+    }
   }
   const root = (await run('git', ['-C', repo, 'rev-list', '--max-parents=0', 'HEAD'])).trim();
   return root.split('\n')[0];

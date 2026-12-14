@@ -473,6 +473,9 @@ export class DuetlensMcpServer extends EventEmitter {
    * verdict 的硬闸就建在这上面(见 update_finding 的 verdict 分支)。
    */
   private readonly evidence = new Set<string>();
+  /** 单 turn 内按路径缓存 get_file 原文,避免同一文件多次分段读取重复 spawn git / 调 GitHub API。 */
+  private readonly fileCache = new Map<string, string>();
+  private fileCacheBytes = 0;
 
   private get writeMode(): McpWriteMode {
     return WRITE_MODE[this.turn];
@@ -492,6 +495,8 @@ export class DuetlensMcpServer extends EventEmitter {
     // 取证记账按 turn 重置:自检轮要的是「**本轮**重新读过原文」,
     // 沿用上一轮的记录等于默许凭记忆写引用,硬闸就白设了。
     this.evidence.clear();
+    this.fileCache.clear();
+    this.fileCacheBytes = 0;
   }
 
   /**
@@ -522,7 +527,13 @@ export class DuetlensMcpServer extends EventEmitter {
   async close(): Promise<void> {
     for (const t of this.transports.values()) await t.close();
     this.transports.clear();
-    await new Promise<void>((resolve) => this.httpServer?.close(() => resolve()));
+    this.fileCache.clear();
+    this.fileCacheBytes = 0;
+    const server = this.httpServer;
+    this.httpServer = undefined;
+    if (server) {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   }
 
   private onRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
@@ -710,19 +721,7 @@ export class DuetlensMcpServer extends EventEmitter {
         // 唯一一处会把校验结果回给 agent 的入口:静默丢弃的话,漏了 note 的表态照样落库,
         // 而复核说明取代首轮正文的契约就此落空(下游只剩一句没有依据的结论)。
         const check = resolveFindingSchema.safeParse(resolution);
-        if (!check.success) {
-          return {
-            content: [
-              {
-                type: 'text',
-                text:
-                  `resolve_finding 参数不合法,未记录:${check.error.issues.map((i) => i.message).join(';')}。` +
-                  `请补齐后重新调用。`,
-              },
-            ],
-            isError: true,
-          };
-        }
+        if (!check.success) return reject('resolve_finding', check.error);
         this.emit('finding-resolution', resolution);
         return {
           content: [{ type: 'text', text: `finding resolved as ${resolution.status}, id=${resolution.findingId}` }],
@@ -818,18 +817,31 @@ export class DuetlensMcpServer extends EventEmitter {
       }
       if (name === MCP_TOOL.getFile) {
         const a = args as { path?: string; start?: number; end?: number };
-        const path = String(a.path ?? '');
-        let full: string;
-        try {
-          full = await this.providers.getFile(path);
-        } catch (e) {
-          // 读不到就别记账:取证闸问的是「你真读到原文了吗」,一次失败的读取回答不了这个。
-          return {
-            content: [{ type: 'text', text: `读取失败:${e instanceof Error ? e.message : String(e)}` }],
-            isError: true,
-          };
+        const filePath = String(a.path ?? '');
+        const key = evidenceKey(filePath);
+        let full = this.fileCache.get(key);
+        if (full === undefined) {
+          try {
+            full = await this.providers.getFile(filePath);
+          } catch (e) {
+            // 读不到就别记账也不缓存:取证闸问的是「你真读到原文了吗」,一次失败的读取回答不了这个。
+            return {
+              content: [{ type: 'text', text: `读取失败:${e instanceof Error ? e.message : String(e)}` }],
+              isError: true,
+            };
+          }
+          // 缓存上限 64 文件 / 4MB,避免大仓库单轮爆内存
+          const byteLen = full.length * 2;
+          if (byteLen <= 1024 * 1024) {
+            if (this.fileCache.size >= 64 || this.fileCacheBytes + byteLen > 4 * 1024 * 1024) {
+              this.fileCache.clear();
+              this.fileCacheBytes = 0;
+            }
+            this.fileCache.set(key, full);
+            this.fileCacheBytes += byteLen;
+          }
         }
-        this.evidence.add(evidenceKey(path));
+        this.evidence.add(key);
         return { content: [{ type: 'text', text: sliceLines(full, a.start, a.end) }] };
       }
       if (name === MCP_TOOL.searchCode) {

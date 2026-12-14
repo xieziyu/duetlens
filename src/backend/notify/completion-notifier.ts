@@ -25,10 +25,14 @@ export interface CompletionNotifierDeps {
 export function createCompletionNotifier(deps: CompletionNotifierDeps): (e: ReviewEvent) => void {
   const scanNotified = new Set<string>();
   return (e) => {
+    // 先按事件类型快筛:高频 reply-delta / agent 事件直接返回,避免每次都触发 isEnabled() 读设置
+    const isScanDone = e.type === 'status' && (e.payload === 'reviewing' || e.payload === 'completed');
+    const isAgentReply = e.type === 'message' && e.payload.role === 'agent';
+    if (!isScanDone && !isAgentReply) return;
     if (!deps.isEnabled()) return;
 
-    let notice: CompletionNotice | null = null;
-    if (e.type === 'status' && (e.payload === 'reviewing' || e.payload === 'completed')) {
+    let notice: CompletionNotice;
+    if (isScanDone) {
       if (scanNotified.has(e.reviewId)) return;
       scanNotified.add(e.reviewId);
       notice = {
@@ -37,16 +41,15 @@ export function createCompletionNotifier(deps: CompletionNotifierDeps): (e: Revi
         title: '扫描完成',
         body: `${deps.reviewLabel(e.reviewId)} · 首轮机审已就绪`,
       };
-    } else if (e.type === 'message' && e.payload.role === 'agent') {
+    } else {
       notice = {
         reviewId: e.reviewId,
         kind: 'reply',
         title: 'agent 回复',
         body: `${deps.reviewLabel(e.reviewId)} · 追问有新回复`,
-        discussionId: e.payload.discussionId,
+        discussionId: (e as Extract<ReviewEvent, { type: 'message' }>).payload.discussionId,
       };
     }
-    if (!notice) return;
 
     if (deps.isFocused()) deps.notifyInApp(notice);
     else deps.notifyNative(notice);

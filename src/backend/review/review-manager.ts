@@ -417,10 +417,30 @@ export class ReviewManager extends EventEmitter {
     return this.store.listMessages(discussionId);
   }
 
+  /** 已解析 diff LRU 缓存:按 (reviewId, raw 原文) 命中,避免多处 IPC 重复解析同一份大 diff。 */
+  private readonly diffCache = new Map<string, { raw: string; files: DiffFile[] }>();
+
   /** 本次改动的结构化 diff(供 DiffPane 渲染);未缓存时返回空。 */
   getDiff(reviewId: string): DiffFile[] {
     const raw = this.store.getRawDiff(reviewId);
-    return raw ? parseUnifiedDiff(raw) : [];
+    if (!raw) {
+      this.diffCache.delete(reviewId);
+      return [];
+    }
+    const hit = this.diffCache.get(reviewId);
+    if (hit && hit.raw === raw) {
+      // 刷新 LRU 位置
+      this.diffCache.delete(reviewId);
+      this.diffCache.set(reviewId, hit);
+      return hit.files;
+    }
+    const files = parseUnifiedDiff(raw);
+    if (this.diffCache.size >= 24) {
+      const oldest = this.diffCache.keys().next().value;
+      if (oldest !== undefined) this.diffCache.delete(oldest);
+    }
+    this.diffCache.set(reviewId, { raw, files });
+    return files;
   }
 
   /**
@@ -828,12 +848,19 @@ export class ReviewManager extends EventEmitter {
       const result = await this.submitter.submit(review, payload);
 
       if (result.status === 'success') {
-        for (const f of pending) {
-          this.store.setSubmission(f.id, 'submitted', result.url, review.currentRound);
-          const updated = this.store.getFinding(f.id);
-          if (updated) this.forward({ reviewId, type: 'finding', payload: updated });
+        const updatedFindings = this.store.transaction(() => {
+          const out: Finding[] = [];
+          for (const f of pending) {
+            this.store.setSubmission(f.id, 'submitted', result.url, review.currentRound);
+            const updated = this.store.getFinding(f.id);
+            if (updated) out.push(updated);
+          }
+          this.store.setReviewStatus(reviewId, 'submitted');
+          return out;
+        });
+        for (const updated of updatedFindings) {
+          this.forward({ reviewId, type: 'finding', payload: updated });
         }
-        this.store.setReviewStatus(reviewId, 'submitted');
         this.forward({ reviewId, type: 'status', payload: 'submitted' });
       }
       return result;
@@ -868,12 +895,13 @@ export class ReviewManager extends EventEmitter {
    */
   async deleteReview(reviewId: string): Promise<void> {
     const ids = [...this.store.listChildren(reviewId).map((c) => c.id), reviewId];
-    for (const id of ids) await this.teardown(id);
+    await Promise.all(ids.map((id) => this.teardown(id)));
     this.store.deleteReview(reviewId);
     this.scopeCommits.delete(reviewId);
+    for (const id of ids) this.diffCache.delete(id);
     // 第一次 teardown 释放会话要 await,那期间来的追问读到的还是删除前的行,会照常续接上来。
     // 再拆一次收掉它:此后新来的续接第一步就查不到 review,这条路到此为止。
-    for (const id of ids) await this.teardown(id);
+    await Promise.all(ids.map((id) => this.teardown(id)));
   }
 
   /**
@@ -894,7 +922,7 @@ export class ReviewManager extends EventEmitter {
    */
   failInterruptedRounds(): number {
     let settled = 0;
-    for (const review of this.store.listReviews()) {
+    for (const review of this.store.listScanningReviews()) {
       const current = this.store.getRound(review.id, review.currentRound);
       const roundLeftScanning = current?.status === 'scanning';
       /**
@@ -1561,23 +1589,24 @@ export class ReviewManager extends EventEmitter {
     if (!review.agentSessionId) throw new Error(`review 没有 agent 会话,无法续接: ${reviewId}`);
 
     const epoch = this.teardownEpoch(reviewId);
+    const release = this.reserveCapacity();
     const source = createSource(targetOf(review));
-    const prepared = await source.prepare();
-    const baseInstructions = await loadBaseInstructions({
-      cwd: prepared.cwd,
-      intensity: review.intensity,
-      canSearch: !!source.searchCode,
-    });
-    let session: ReviewSession;
+    let session: ReviewSession | undefined;
     try {
+      const prepared = await source.prepare();
+      const baseInstructions = await loadBaseInstructions({
+        cwd: prepared.cwd,
+        intensity: review.intensity,
+        canSearch: !!source.searchCode,
+      });
       session = this.createSession(reviewId, () => source.dispose(), epoch);
-    } catch (e) {
-      await source.dispose(); // 建不出会话(如满载/已被释放)时 source 还没交给任何清理钩子,自己收
-      throw e;
-    }
-    const providers = this.buildProviders(reviewId, source, () => source.getDiff());
-    this.providers.set(reviewId, providers);
-    try {
+      // 续接优先回读落库的 diff 快照,与已有 finding 行锚点保持同一口径且省去重复网络/git 拉取
+      const cachedDiff = () => {
+        const stored = this.store.getRawDiff(reviewId);
+        return stored ? Promise.resolve(stored) : source.getDiff();
+      };
+      const providers = this.buildProviders(reviewId, source, cachedDiff);
+      this.providers.set(reviewId, providers);
       await session.resume({
         cwd: prepared.cwd,
         providers,
@@ -1588,18 +1617,22 @@ export class ReviewManager extends EventEmitter {
       // 续 thread 也是一段 await:期间被释放/删除的话,teardown 拆的是我们这个会话,
       // 但它拆完我们还在跑,收尾一律走下面的清理,别把一个已作废的会话交给追问。
       if (this.teardownEpoch(reviewId) !== epoch) throw new SessionReleasedError(reviewId);
+      return session;
     } catch (e) {
-      // 只摘自己登记的那份:teardown 之后可能已有新一代会话就位,别顺手把它删了。
-      if (this.sessions.get(reviewId) === session) {
-        this.sessions.delete(reviewId);
-        this.cleanups.delete(reviewId);
-        this.providers.delete(reviewId);
+      if (session) {
+        // 只摘自己登记的那份:teardown 之后可能已有新一代会话就位,别顺手把它删了。
+        if (this.sessions.get(reviewId) === session) {
+          this.sessions.delete(reviewId);
+          this.cleanups.delete(reviewId);
+          this.providers.delete(reviewId);
+        }
+        await session.dispose();
       }
-      await session.dispose();
       await source.dispose();
       throw e;
+    } finally {
+      release();
     }
-    return session;
   }
 
   /**

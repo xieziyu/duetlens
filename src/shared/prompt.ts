@@ -103,7 +103,7 @@ export function parseKeyedFields(
     .sort((a, b) => b.length - a.length)
     .map(escapeRegExp)
     .join('|');
-  const re = new RegExp(`^\\s*[-*]?\\s*(${alt})\\s*[:=:]\\s*(.+?)[;;。]?\\s*$`, 'i');
+  const re = new RegExp(`^\\s*[-*]?\\s*(${alt})\\s*[:=：]\\s*(.+?)[;；。]?\\s*$`, 'i');
   const out: Record<string, string> = {};
   for (const raw of text.split(/\r?\n/)) {
     const m = re.exec(raw);

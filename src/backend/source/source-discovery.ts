@@ -20,7 +20,7 @@ import type {
   VbranchSummary,
 } from '@shared/source-discovery';
 import { parseUnifiedDiff } from '@shared/diff';
-import { BASE_ORDER, detectBaseRef, refExists } from './base-ref';
+import { BASE_ORDER, detectBaseRef, hasNamedRef, pickBaseFromRefs } from './base-ref';
 import { createSource } from './create-source';
 import { run } from './exec';
 import { gitButlerDiff } from './gitbutler-source';
@@ -33,7 +33,7 @@ import {
   realWorktreePath,
   type ButStatus,
 } from './gitbutler-workspace';
-import { fetchPrCommits, parsePrRef, resolvePrRef } from './github-pr-source';
+import { fetchPrCommits, resolvePrRef } from './github-pr-source';
 import type { ReviewTarget } from './source';
 
 /** `gh auth status` 退出码非 0 即未登录;命令缺失(未装 gh)同样视为不可用。 */
@@ -48,10 +48,9 @@ export async function checkGhAuth(): Promise<boolean> {
 
 /** 解析单个 PR 预览;ref 缺 owner/repo 时用 repoPath 推断。失败向上抛(前端展示解析失败态)。 */
 export async function previewPr(ref: string, repoPath?: string): Promise<PrPreview> {
-  const parsed = parsePrRef(ref);
-  const nwo = parsed.nwo || (await deriveNwo(repoPath));
+  const { nwo, num } = await resolvePrRef(ref, repoPath);
   const json = await run('gh', [
-    'pr', 'view', parsed.num, '--repo', nwo,
+    'pr', 'view', num, '--repo', nwo,
     '--json', 'number,title,author,additions,deletions,changedFiles,url,baseRefName',
   ]);
   const m = JSON.parse(json) as {
@@ -94,12 +93,11 @@ const PR_CHAIN_DEPTH = 8;
  * 探测本身没成,咽下去会让一次限流/断网伪装成「这个 PR 不是 stacked」,界面连重试的口子都不给。
  */
 export async function prBaseChain(ref: string, repoPath?: string): Promise<PrAncestor[]> {
-  const parsed = parsePrRef(ref);
-  const nwo = parsed.nwo || (await deriveNwo(repoPath));
+  const { nwo, num } = await resolvePrRef(ref, repoPath);
   const chain: PrAncestor[] = [];
   const seen = new Set<string>();
-  let cursor = await prBaseRef(nwo, parsed.num);
-  const defaultBranch = await repoDefaultBranch(nwo);
+  const [firstCursor, defaultBranch] = await Promise.all([prBaseRef(nwo, num), repoDefaultBranch(nwo)]);
+  let cursor = firstCursor;
 
   for (let i = 0; i < PR_CHAIN_DEPTH && cursor && !seen.has(cursor); i++) {
     seen.add(cursor);
@@ -210,20 +208,38 @@ export async function getRepoRemote(repoPath: string): Promise<RepoRemoteInfo> {
  * 匹配以 origin remote 的 nameWithOwner 为准(大小写不敏感),命中即返回,全程离线、无 gh。
  * priorPaths 为历史审核用过的仓库路径(最近在前),既作直接候选、其父目录又作扫描根。
  */
+/** 有界并发 map,保持原数组顺序。 */
+async function mapBounded<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      out[idx] = await fn(items[idx]);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
 export async function inferLocalRepo(nwo: string, priorPaths: string[]): Promise<string | null> {
   const target = nwo.toLowerCase();
   const [owner, repoName] = nwo.split('/');
   if (!owner || !repoName) return null;
 
-  // Tier 1:历史用过的路径直接比对(数量少,用 git 命令兼容 worktree/gitbutler 的 .git 文件形态)
-  for (const p of priorPaths) {
-    if ((await gitRemoteNwo(p))?.toLowerCase() === target) return p;
+  // Tier 1:历史用过的路径有界并行探测,结果仍按最近优先命中
+  if (priorPaths.length) {
+    const nwos = await mapBounded(priorPaths, 8, (p) => gitRemoteNwo(p));
+    const idx = nwos.findIndex((r) => r?.toLowerCase() === target);
+    if (idx >= 0) return priorPaths[idx];
   }
 
-  // Tier 2:<root>/<repoName> 同名目录直探(clone 默认目录名即仓库名,命中率最高)
-  for (const root of candidateRoots(priorPaths, owner)) {
-    const cand = path.join(root, repoName);
-    if ((await readGitConfigNwo(cand))?.toLowerCase() === target) return cand;
+  // Tier 2:<root>/<repoName> 同名目录并行直探(纯文件读,速度快)
+  const cands = candidateRoots(priorPaths, owner).map((root) => path.join(root, repoName));
+  if (cands.length) {
+    const nwos = await mapBounded(cands, 8, (c) => readGitConfigNwo(c));
+    const idx = nwos.findIndex((r) => r?.toLowerCase() === target);
+    if (idx >= 0) return cands[idx];
   }
   return null;
 }
@@ -279,31 +295,54 @@ export async function listLocalBranches(
   baseRef?: string,
   limit = 30,
 ): Promise<LocalBranchList> {
-  // 探测独立于调用方给的 base:两者同源会让「用户选的」冒充「自动探测的」(见 LocalBranchList)
-  const detectedBase = await detectBaseRef(repoPath);
-  const base = baseRef?.trim() || detectedBase;
-  const head = (await run('git', ['-C', repoPath, 'rev-parse', '--abbrev-ref', 'HEAD'])).trim();
-  // refname|committerdate(unix)|subject —— \x1f 作字段分隔,避免与 subject 内容冲突
-  const raw = await run('git', [
-    '-C', repoPath, 'for-each-ref',
-    '--sort=-committerdate',
-    `--count=${limit}`,
-    '--format=%(refname:short)%1f%(committerdate:unix)%1f%(subject)',
-    'refs/heads',
+  // 一次 for-each-ref 同时拿到本地分支、默认基线判定与 base 候选,替代原本 40+ 次串行 git spawn
+  const [headRaw, refsRaw] = await Promise.all([
+    run('git', ['-C', repoPath, 'rev-parse', '--abbrev-ref', 'HEAD']),
+    run('git', [
+      '-C', repoPath, 'for-each-ref',
+      '--sort=-committerdate',
+      '--format=%(refname)%1f%(refname:short)%1f%(committerdate:unix)%1f%(subject)',
+      'refs/heads', 'refs/remotes', 'refs/tags',
+    ]),
   ]);
-  const branches: LocalBranchSummary[] = [];
-  for (const line of raw.split('\n').filter(Boolean)) {
-    const [name, unix, subject] = line.split('\x1f');
-    if (!name || name === base) continue;
+  const head = headRaw.trim();
+  const allRefs = new Set<string>();
+  const localHeads: Array<{ name: string; unix: number; subject: string }> = [];
+
+  for (const line of refsRaw.split('\n')) {
+    if (!line) continue;
+    const [full, short, unix, subject] = line.split('\x1f');
+    if (!full) continue;
+    allRefs.add(full);
+    if (full.startsWith('refs/heads/') && short) {
+      localHeads.push({ name: short, unix: Number(unix) || 0, subject: subject ?? '' });
+    }
+  }
+
+  // 探测独立于调用方给的 base:两者同源会让「用户选的」冒充「自动探测的」(见 LocalBranchList)
+  const detectedBase = pickBaseFromRefs(allRefs) ?? (await detectBaseRef(repoPath));
+  const base = baseRef?.trim() || detectedBase;
+
+  const targetHeads = localHeads.slice(0, limit).filter((b) => b.name !== base);
+  const branches: LocalBranchSummary[] = await mapBounded(targetHeads, 8, async (b) => {
     let ahead = 0;
     try {
-      ahead = Number((await run('git', ['-C', repoPath, 'rev-list', '--count', `${base}..${name}`])).trim()) || 0;
+      ahead = Number((await run('git', ['-C', repoPath, 'rev-list', '--count', `${base}..${b.name}`])).trim()) || 0;
     } catch {
       // base 不可比较(如 base 不存在):领先数记 0,不阻断列举
     }
-    branches.push({ name, isHead: name === head, ahead, updatedAt: Number(unix) * 1000, subject: subject ?? '' });
+    return { name: b.name, isHead: b.name === head, ahead, updatedAt: b.unix * 1000, subject: b.subject };
+  });
+
+  const baseCandidates: string[] = [];
+  for (const b of [detectedBase, ...BASE_ORDER]) {
+    if (!baseCandidates.includes(b) && (b === detectedBase || hasNamedRef(allRefs, b))) {
+      baseCandidates.push(b);
+    }
   }
-  const baseCandidates = await existingBaseCandidates(repoPath, detectedBase);
+  for (const h of localHeads.slice(0, BASE_BRANCH_LIMIT)) {
+    if (!baseCandidates.includes(h.name)) baseCandidates.push(h.name);
+  }
   return { base, detectedBase, baseCandidates, branches };
 }
 
@@ -408,15 +447,18 @@ async function summarizeGitButler(repoPath: string, status: ButStatus): Promise<
   // 计量按 `but diff <branch>` 现算:那正是 GitButlerSource 取 diff 用的命令,
   // 于是入口卡片上的 N files 与进屏后看到的改动面天然同一个数。
   // 不去并集各 commit 的文件清单 —— 那是"历史触达过",后一个 commit 把前一个改回去时会多算。
-  const branches: VbranchSummary[] = await Promise.all(
-    [...listed.values()].map(async (b) => ({ ...b, fileCount: await countDiffFiles(repoPath, b.name) })),
-  );
+  const [branches, targetRef] = await Promise.all([
+    Promise.all(
+      [...listed.values()].map(async (b) => ({ ...b, fileCount: await countDiffFiles(repoPath, b.name) })),
+    ),
+    gitButlerTargetRef(repoPath),
+  ]);
   return {
     isWorkspace: true,
     repoPath,
     repoName: path.basename(repoPath),
     branches,
-    targetRef: await gitButlerTargetRef(repoPath),
+    targetRef,
   };
 }
 
@@ -467,45 +509,9 @@ async function gitButlerTargetRef(repoPath: string): Promise<string | null> {
 
 /** github-pr review 的 PR 网页地址;ref 缺 owner/repo 时用 repoPath 推断,推断不出向上抛。 */
 export async function resolvePrUrl(ref: string, repoPath?: string): Promise<string> {
-  const parsed = parsePrRef(ref);
-  const nwo = parsed.nwo || (await deriveNwo(repoPath));
-  return `https://github.com/${nwo}/pull/${parsed.num}`;
+  const { nwo, num } = await resolvePrRef(ref, repoPath);
+  return `https://github.com/${nwo}/pull/${num}`;
 }
-
-async function deriveNwo(repoPath?: string): Promise<string> {
-  if (!repoPath) throw new Error('PR 引用缺 owner/repo,且未提供本地仓库路径');
-  const info = await getRepoRemote(repoPath);
-  if (!info.nwo) throw new Error('无法从本地仓库推断 owner/repo');
-  return info.nwo;
-}
-
 
 /** base 候选里本地分支最多列几条(默认分支那几档之外);再多就该用筛选而不是往下滚。 */
 const BASE_BRANCH_LIMIT = 20;
-
-/**
- * base 候选:探测到的 base 置顶,其次常见默认分支,再次本地分支(按最近提交倒序)。
- * 本地分支也要列 —— 叠在一起的分支互为 base 才审得出「只看上面这一层」。
- * 置顶的必须是**探测到的**那条,不是本次生效的那条:候选顺序跟着用户的选择变,列表会在他每选一次后重排。
- */
-async function existingBaseCandidates(repoPath: string, detectedBase: string): Promise<string[]> {
-  const out: string[] = [];
-  for (const b of [detectedBase, ...BASE_ORDER]) {
-    if (!out.includes(b) && (await refExists(repoPath, b))) out.push(b);
-  }
-  try {
-    const raw = await run('git', [
-      '-C', repoPath, 'for-each-ref',
-      '--sort=-committerdate',
-      `--count=${BASE_BRANCH_LIMIT}`,
-      '--format=%(refname:short)',
-      'refs/heads',
-    ]);
-    for (const name of raw.split('\n').map((l) => l.trim()).filter(Boolean)) {
-      if (!out.includes(name)) out.push(name);
-    }
-  } catch {
-    // 列不出本地分支不阻断:常见默认分支那几档已经够用
-  }
-  return out;
-}

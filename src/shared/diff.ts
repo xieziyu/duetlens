@@ -119,13 +119,15 @@ export function parseUnifiedDiff(raw: string): DiffFile[] {
     }
     if (!file) continue;
 
-    const header = parseHunkHeader(line);
-    if (header) {
-      hunk = { ...header, lines: [] };
-      file.hunks.push(hunk);
-      oldNo = header.oldStart;
-      newNo = header.newStart;
-      continue;
+    if (line.startsWith('@@ ')) {
+      const header = parseHunkHeader(line);
+      if (header) {
+        hunk = { ...header, lines: [] };
+        file.hunks.push(hunk);
+        oldNo = header.oldStart;
+        newNo = header.newStart;
+        continue;
+      }
     }
     if (!hunk) {
       if (line.startsWith('new file mode')) {
@@ -170,19 +172,60 @@ export function parseUnifiedDiff(raw: string): DiffFile[] {
   return files;
 }
 
+/** 将 unified diff 按 `diff --git ` 切成单文件原文切片,跳过未变化文件的完整行解析。 */
+function splitRawFileSections(raw: string): Map<string, string> {
+  const sections = new Map<string, string>();
+  const prefix = 'diff --git ';
+  let idx = raw.startsWith(prefix) ? 0 : raw.indexOf(`\n${prefix}`);
+  if (idx < 0) return sections;
+  if (idx > 0) idx += 1;
+  while (idx >= 0 && idx < raw.length) {
+    const nextIdx = raw.indexOf(`\n${prefix}`, idx + prefix.length);
+    const chunk = nextIdx >= 0 ? raw.slice(idx, nextIdx) : raw.slice(idx);
+    const eol = chunk.indexOf('\n');
+    const firstLine = (eol >= 0 ? chunk.slice(0, eol) : chunk).slice(prefix.length).replace(/\r$/, '');
+    // rename/deleted 文件在 header 中路径可能由 +++/rename to 修正,留待按需精确解析时覆盖键
+    sections.set(pathFromGitHeader(firstLine), chunk);
+    idx = nextIdx >= 0 ? nextIdx + 1 : -1;
+  }
+  return sections;
+}
+
 /**
  * 两版 unified diff 之间发生改动的文件路径(复审用:上一轮 → 本轮哪些文件变了)。
  * 按「该文件的 diff 文本是否相同」判定,而非只看文件列表 —— 同一文件内容变了也要算进去。
  * 任一侧为空(首轮无上一版)时返回新版的全部文件。
  */
 export function changedFilesBetween(prevRaw: string | null, nextRaw: string): string[] {
-  const next = parseUnifiedDiff(nextRaw);
-  if (!prevRaw) return next.map((f) => f.path);
-  const prev = new Map(parseUnifiedDiff(prevRaw).map((f) => [f.path, fileFingerprint(f)]));
-  const changed = next.filter((f) => prev.get(f.path) !== fileFingerprint(f)).map((f) => f.path);
+  if (prevRaw === nextRaw) return [];
+  if (!prevRaw) return parseUnifiedDiff(nextRaw).map((f) => f.path);
+
+  const prevSections = splitRawFileSections(prevRaw);
+  const nextSections = splitRawFileSections(nextRaw);
+  const changed: string[] = [];
+
+  for (const [headerPath, nextChunk] of nextSections) {
+    const prevChunk = prevSections.get(headerPath);
+    // 字节完全一致的单文件切片无需构造 DiffLine 与指纹
+    if (prevChunk === nextChunk) continue;
+    const nextFile = parseUnifiedDiff(nextChunk)[0];
+    if (!nextFile) continue;
+    if (!prevChunk) {
+      changed.push(nextFile.path);
+      continue;
+    }
+    const prevFile = parseUnifiedDiff(prevChunk)[0];
+    if (!prevFile || prevFile.path !== nextFile.path || fileFingerprint(prevFile) !== fileFingerprint(nextFile)) {
+      changed.push(nextFile.path);
+    }
+  }
   // 上一版有、本版没有的文件:该文件的改动被撤回了,同样值得 agent 知道
-  const nextPaths = new Set(next.map((f) => f.path));
-  for (const p of prev.keys()) if (!nextPaths.has(p)) changed.push(p);
+  for (const [headerPath, prevChunk] of prevSections) {
+    if (!nextSections.has(headerPath)) {
+      const prevFile = parseUnifiedDiff(prevChunk)[0];
+      if (prevFile) changed.push(prevFile.path);
+    }
+  }
   return changed;
 }
 

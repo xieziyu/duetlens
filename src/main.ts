@@ -21,9 +21,8 @@ if (userDataOverride) {
   app.setPath('userData', `${app.getPath('userData')}-dev`);
 }
 
-// 立刻起 shell 环境探测,与 Electron 自身的启动重叠;whenReady 里 await,基本不额外等。
-// 必须在任何 spawn 外部 CLI 之前完成,见 shell-env.ts。
-const envReady = hydrateEnv();
+// 后台起 shell 环境探测,不阻塞开库与首帧建窗;真正 spawn 外部 CLI 前经 waitEnvReady() 汇合。
+void hydrateEnv();
 
 let manager: ReviewManager;
 let mainWindow: BrowserWindow | null = null;
@@ -138,11 +137,10 @@ function notifyNative(notice: CompletionNotice): void {
   n.show();
 }
 
-app.whenReady().then(async () => {
+app.whenReady().then(() => {
   // quit 与 ready 是两条独立的路,拿不到锁时 ready 仍可能先到 —— 这条路上一步都不能往下走,
   // 尤其不能开库:开了就等于两个进程同时持有同一个 sqlite 连接
   if (!singleInstance) return;
-  await envReady;
 
   const db = openDatabase(path.join(app.getPath('userData'), 'duetlens.db'));
   manager = new ReviewManager(new ReviewStore(db), undefined, {

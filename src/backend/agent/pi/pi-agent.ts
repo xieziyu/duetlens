@@ -17,6 +17,7 @@ import type {
 import { PI_ENDPOINT_ENV, PI_TOKEN_ENV } from './duetlens-extension';
 import { openPiBridge, type PiBridge, type PiHandshake } from './pi-bridge';
 import { PiRpc, type PiMessage } from './pi-rpc';
+import { waitEnvReady } from '../../env/shell-env';
 
 /** extension 文件名;打包后在 Resources/pi/ 下(见 electron-builder.yml 的 extraResources)。 */
 export const PI_EXTENSION_FILE = 'duetlens-extension.ts';
@@ -87,6 +88,7 @@ const PROBE_TIMEOUT_MS = 15_000;
  * (`--list-models` 列的是全量 catalog,不能拿来判就绪),所以列表非空即说明至少一家能跑。
  */
 export async function probePi(onLog?: (line: string) => void): Promise<PiProbe> {
+  await waitEnvReady();
   const rpc = new PiRpc({
     args: ['--no-session', '--no-tools', '--no-extensions', '--no-skills', '--no-prompt-templates', '--no-approve'],
     cwd: os.homedir(),
@@ -199,6 +201,7 @@ export class PiAgent extends EventEmitter implements ConversationalAgent {
   ): Promise<ConversationHandle> {
     if (this.rpc) throw new Error('这个 PiAgent 已经起过会话');
     try {
+      await waitEnvReady();
       this.bridge = await openPiBridge(opts.mcpUrl, opts.mcpToken);
       const allowed = [...this.bridge.toolNames];
       const rpc = new PiRpc({
@@ -268,15 +271,20 @@ export class PiAgent extends EventEmitter implements ConversationalAgent {
    */
   private awaitHandshake(rpc: PiRpc, bridge: PiBridge): Promise<PiHandshake> {
     return new Promise<PiHandshake>((resolve, reject) => {
-      const fail = (why: string, tail = rpc.stderrTail()) => {
+      const onExit = (_code: number | null, tail: string) => fail('进程已退出', tail);
+      const cleanup = () => {
         clearTimeout(timer);
+        rpc.off('exit', onExit);
+      };
+      const fail = (why: string, tail = rpc.stderrTail()) => {
+        cleanup();
         reject(new Error(`pi 没有完成握手:${why}${tail ? `\n${tail}` : ''}`));
       };
       const timer = setTimeout(() => fail('超时'), HANDSHAKE_TIMEOUT_MS);
       // 退出带来的原文要用它自己的:起不来(没装 pi)时原因在 spawn 错误里,stderr 是空的
-      rpc.once('exit', (_code: number | null, tail: string) => fail('进程已退出', tail));
+      rpc.once('exit', onExit);
       void bridge.handshake.then((h) => {
-        clearTimeout(timer);
+        cleanup();
         resolve(h);
       });
     });

@@ -190,12 +190,21 @@ export function registerIpcHandlers({ manager, broadcast, updater }: IpcDeps): v
 
   ipcMain.handle(IpcChannels.uiGetSettings, () => manager.getUiSettings());
   ipcMain.handle(IpcChannels.uiSaveSettings, (_e, settings: UiSettings) => manager.saveUiSettings(settings));
+  let editorsCache: { at: number; list: EditorInfo[] } | null = null;
+  const EDITORS_CACHE_TTL_MS = 60_000;
   ipcMain.handle(IpcChannels.uiListEditors, async (): Promise<EditorInfo[]> => {
+    if (editorsCache && Date.now() - editorsCache.at < EDITORS_CACHE_TTL_MS) {
+      return editorsCache.list;
+    }
     const editors = await listInstalledEditors();
-    return Promise.all(editors.map(async ({ id, iconPath }) => {
-      const image = await nativeImage.createThumbnailFromPath(iconPath, { width: 64, height: 64 }).catch(() => null);
-      return { id, icon: image && !image.isEmpty() ? image.toDataURL() : null };
-    }));
+    const list = await Promise.all(
+      editors.map(async ({ id, iconPath }) => {
+        const image = await nativeImage.createThumbnailFromPath(iconPath, { width: 64, height: 64 }).catch(() => null);
+        return { id, icon: image && !image.isEmpty() ? image.toDataURL() : null };
+      }),
+    );
+    editorsCache = { at: Date.now(), list };
+    return list;
   });
 
   ipcMain.handle(IpcChannels.updateGetStatus, () => updater.getStatus());
