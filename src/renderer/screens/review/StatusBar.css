@@ -1,0 +1,259 @@
+/* ---------- 底部状态栏:agent 运行态 + 全局 diff 视图 + 通读进度 ---------- */
+.rev-statusbar {
+  grid-area: foot;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding-right: 6px;
+  font-size: 11.5px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.rev-statusbar .sb-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.rev-statusbar .sb-item.mono,
+.rev-statusbar .sb-item .mono {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.rev-statusbar .sb-item.act {
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+.rev-statusbar .sb-item.act:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+/* agent 身份合成一枚:codex · 模型 · effort(effort 只留值,标签在 title 里) */
+.rev-statusbar .sb-agent {
+  gap: 5px;
+}
+.rev-statusbar .sb-agent .sb-model {
+  color: var(--text);
+}
+.rev-statusbar .sb-agent .sb-model::before,
+.rev-statusbar .sb-agent .sb-effort::before {
+  content: '·';
+  margin-right: 5px;
+  color: var(--text-faint);
+}
+.rev-statusbar .sb-agent .sb-effort {
+  color: var(--text-faint);
+}
+.rev-statusbar .glyph {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  background: conic-gradient(from 210deg, var(--agent), var(--agent-2), var(--agent));
+  box-shadow: 0 0 0 1px var(--agent-line) inset;
+}
+/* 最近工具调用是噪音信息,压到最弱且限宽 */
+.rev-statusbar .sb-tool {
+  color: var(--text-faint);
+  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+  line-height: 28px;
+}
+.rev-statusbar .sb-sep {
+  flex: none;
+  width: 1px;
+  height: 13px;
+  background: var(--border);
+}
+.rev-statusbar .sb-spacer {
+  flex: 1;
+  min-width: 12px;
+}
+.rev-statusbar .sb-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 100%;
+  padding: 0 11px;
+  font-weight: 500;
+  color: var(--agent-2);
+  background: var(--agent-soft);
+  box-shadow: inset -1px 0 0 var(--border);
+}
+.rev-statusbar .sb-status.s-reviewing,
+.rev-statusbar .sb-status.s-completed,
+.rev-statusbar .sb-status.s-submitted {
+  color: var(--add);
+  background: var(--add-bg);
+}
+/* 未机审:中性色 —— 还没有任何 agent 动作,不借 agent 蓝也不借完成绿 */
+.rev-statusbar .sb-status.s-idle {
+  color: var(--text-dim);
+  background: var(--surface-3);
+}
+.rev-statusbar .sb-status.s-failed {
+  color: var(--sev-high);
+  background: var(--del-bg);
+}
+.rev-statusbar .sb-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.rev-statusbar .sb-status.s-scanning .sb-dot {
+  animation: pulse 2s infinite;
+}
+.ring {
+  width: 13px;
+  height: 13px;
+  transform: rotate(-90deg);
+  transform-origin: center;
+  flex: none;
+}
+.ring circle {
+  fill: none;
+  stroke-width: 2.6;
+}
+.ring .bg {
+  stroke: var(--surface-3);
+}
+.ring .fg {
+  stroke: var(--agent);
+  stroke-linecap: round;
+  stroke-dasharray: 43.98;
+  stroke-dashoffset: calc(43.98px * (1 - var(--ctx, 0.41)));
+}
+@keyframes pulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--agent-line);
+  }
+  70% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+/* ---------- 主体:整幅机审进度条(可选)+ 三栏主网格 ---------- */
+.rev-host {
+  grid-area: host;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.rev-main {
+  flex: 1;
+  display: grid;
+  /* 侧栏宽 = 持久化值经 cap 封顶。cap 与 resizer 列宽只在窄窗退化那两段媒体查询里改,
+     栏数与顺序在这一行说清就够;Resizer 的拖拽预览也读这两个 cap,数字别写回 grid 行 */
+  --left-cap: 9999px; /* 无上限 */
+  --right-cap: 9999px;
+  --left-rz: 5px;
+  grid-template-columns:
+    min(var(--left-w), var(--left-cap))
+    var(--left-rz)
+    minmax(0, 1fr)
+    5px
+    min(var(--right-w), var(--right-cap));
+  min-height: 0;
+  /* grid item:不加会被自身宽内容(长代码行)撑破、把右栏顶出视口 */
+  min-width: 0;
+}
+.resizer {
+  position: relative;
+  cursor: col-resize;
+  z-index: 6;
+  touch-action: none;
+}
+.resizer::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--border);
+  transition:
+    background 0.15s,
+    width 0.15s,
+    box-shadow 0.15s;
+}
+.resizer:hover::before,
+.resizer.drag::before {
+  width: 2px;
+  background: var(--agent);
+  box-shadow: 0 0 0 2px var(--agent-soft);
+}
+/* 拖拽预览的虚线与读数:栏宽要到松手才变,拖拽期只改这两个变量喂 transform(见 Resizer.tsx) */
+.resizer-ghost {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 0;
+  border-left: 2px dashed var(--agent);
+  transform: translateX(calc(-1px + var(--ghost-dx, 0px)));
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 7;
+}
+.resizer.drag .resizer-ghost {
+  visibility: visible;
+}
+.rz-read {
+  position: absolute;
+  left: 8px;
+  top: 0;
+  transform: translateY(calc(var(--ghost-y, 0px) - 50%));
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--agent);
+  color: var(--on-accent);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* 指针捕获只改事件走向:不锁光标,划过 diff 就闪回 text 光标,还会顺手选中代码。
+   两条属性都可继承,但后代自己声明的 cursor / user-select 会赢过 body 上的值,只能连后代一起压;
+   拖拽是瞬时态,!important 的作用面随 .rz-dragging 一起消失 */
+body.rz-dragging,
+body.rz-dragging * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+.pane {
+  min-height: 0;
+  min-width: 0; /* 让 minmax(0,1fr) 中列真正可收缩,宽内容在 pane 内滚动而非撑破网格 */
+  overflow: auto;
+}
+.pane::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.pane::-webkit-scrollbar-thumb {
+  background: var(--scroll);
+  border-radius: 6px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+/* 两条滚动条交汇的直角:webkit 缺省刷成白色,深色下是一枚扎眼的白方块 */
+.pane::-webkit-scrollbar-corner {
+  background: transparent;
+}

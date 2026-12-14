@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   alignSuggestion,
   isAutoClosedFixed,
@@ -15,10 +15,7 @@ import { CategorySelect } from './CategorySelect';
 import { OpenEditorButton, useFileActions } from './FileActions';
 import { renderMarkdown } from './markdown';
 import { currentResolution, currentVerdict, isNewThisRound } from './rounds';
-
-const SEV_LABEL: Record<Severity, string> = { high: 'high', medium: 'med', low: 'low' };
-
-const SEV_OPTIONS: Severity[] = ['high', 'medium', 'low'];
+import { SEV_LABEL, SEV_ORDER } from './severity';
 
 export interface InlineCardProps {
   finding: Finding;
@@ -42,7 +39,7 @@ export interface InlineCardProps {
  * 锚定在 diff 行处的内联 finding 卡:view / edit / dismissed 三态。
  * submitted 为只读锁定;编辑经 IPC 落库,回推事件再刷新视图(前端不臆造权威数据)。
  */
-export function InlineCard({
+export const InlineCard = memo(function InlineCard({
   finding,
   focused,
   offDiff,
@@ -106,7 +103,7 @@ export function InlineCard({
       </div>
     </div>
   );
-}
+});
 
 /**
  * 已剔除态。理由是**事后可选补充**而非剔除时的必填门槛 ——
@@ -391,7 +388,7 @@ function CardEdit({
     <div className={`c-edit${hasSugg ? ' has-sugg' : ''}`} onKeyDown={onKeyDown}>
       <div className="fe-meta">
         <span className="fe-sev">
-          {SEV_OPTIONS.map((s) => (
+          {SEV_ORDER.map((s) => (
             <button
               key={s}
               className={`${s === 'medium' ? 'med' : s}${severity === s ? ' on' : ''}`}

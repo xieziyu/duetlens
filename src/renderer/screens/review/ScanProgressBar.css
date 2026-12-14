@@ -1,0 +1,298 @@
+/* ---------- 机审进度条:横跨三栏置于主体之上,点开就地向下展开竖排时间线 ---------- */
+.scanbar {
+  flex: none;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--agent) 9%, var(--surface)),
+    var(--surface)
+  );
+}
+.scanbar .sb-head {
+  display: flex;
+  align-items: center;
+}
+.scanbar .sb-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  padding: 7px 14px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.scanbar .sb-row:hover {
+  background: color-mix(in oklab, var(--agent) 7%, transparent);
+}
+.scanbar .sb-glyph {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  flex: none;
+  position: relative;
+  background: conic-gradient(from 210deg, var(--agent), var(--agent-2), var(--agent));
+  box-shadow: 0 0 0 1px var(--agent-line) inset;
+}
+.scanbar .sb-glyph::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+  animation: pulse 2s infinite;
+}
+.scanbar .sb-round {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+/* 横排 stepper:与展开后的竖排时间线同一套 done/active/pending 语义 */
+.scanbar .sb-steps {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.scanbar .sb-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-size: 11.5px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+.scanbar .sb-step.done {
+  color: var(--text-dim);
+}
+.scanbar .sb-step.active {
+  color: var(--agent-2);
+  font-weight: 600;
+}
+.scanbar .sb-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  flex: none;
+  position: relative;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+}
+.scanbar .sb-step.done .sb-dot {
+  background: var(--agent);
+  border-color: var(--agent);
+}
+.scanbar .sb-step.done .sb-dot::after {
+  content: '✓';
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 7px;
+  color: var(--on-accent);
+}
+.scanbar .sb-step.active .sb-dot {
+  border-color: var(--agent);
+  background: var(--agent-soft);
+  animation: pulse 1.6s infinite;
+}
+.scanbar .sb-seg {
+  flex: none;
+  width: 26px;
+  height: 1.5px;
+  margin: 0 9px;
+  background: var(--border);
+}
+.scanbar .sb-seg.done {
+  background: var(--agent-line);
+}
+
+.scanbar .sb-cnt {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--agent-2);
+  background: var(--agent-soft);
+  border: 1px solid var(--agent-line);
+  border-radius: 5px;
+  padding: 1px 6px;
+}
+/* 展开/收起是整条唯一的显式操作提示。用边框画而非 ▾ 字符:那个字形在 em 盒里只占中间
+   一小撮墨,放大字号也长不了多少,远看就是个圆点 —— 与 .bp-trig .chev 同一套画法。 */
+.scanbar .sb-chev {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  margin-right: 4px;
+  border-right: 2px solid var(--text-dim);
+  border-bottom: 2px solid var(--text-dim);
+  transform: translateY(-3px) rotate(45deg);
+  transition:
+    transform 0.18s,
+    border-color 0.15s;
+}
+.scanbar.open .sb-chev {
+  transform: translateY(2px) rotate(-135deg);
+}
+.scanbar .sb-row:hover .sb-chev {
+  border-color: var(--agent-2);
+}
+
+/* 停止机审:不抢主视线(它是少数派动作),但确认态要能一眼看清后果 */
+.scanbar .sb-stop {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding-right: 12px;
+}
+.scanbar .ss-trig {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: inherit;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.scanbar .ss-trig:hover {
+  color: var(--sev-high);
+  border-color: color-mix(in oklab, var(--sev-high) 45%, var(--border));
+}
+/* ■ 字形在 em 盒里大小不由我们说了算,用方块元素画 */
+.scanbar .ss-sq {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.scanbar .ss-ask {
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.scanbar .ss-yes,
+.scanbar .ss-no {
+  font-family: inherit;
+  font-size: 11.5px;
+  border-radius: 7px;
+  padding: 4px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.scanbar .ss-yes {
+  font-weight: 600;
+  color: var(--on-accent);
+  background: var(--sev-high);
+  border: 1px solid transparent;
+}
+.scanbar .ss-yes:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.scanbar .ss-no {
+  color: var(--text-dim);
+  background: transparent;
+  border: 1px solid var(--border);
+}
+.scanbar .ss-no:hover {
+  color: var(--text);
+}
+.scanbar .sb-stoperr {
+  padding: 0 14px 12px;
+}
+
+/* 展开区两栏:左阶段时间线 │ 右侧(跑着=动作流,断了=失败原因),中间一道竖分割。
+   不换行 —— 两栏是固定结构,折成上下两段会让竖线变成一条横在中间的怪线。 */
+.scanbar .sb-detail {
+  display: flex;
+  align-items: stretch;
+  padding: 2px 16px 12px 14px;
+  border-top: 1px solid var(--border-soft);
+}
+.scanbar .sb-detail .timeline {
+  flex: 0 0 300px;
+  min-width: 0;
+  padding-right: 20px;
+}
+.scanbar .sb-side {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-left: 20px;
+  border-left: 1px solid var(--border-soft);
+}
+
+/* 失败态:整条转红并留在原位 —— 断在哪一步、为什么断,都只有这里放得下 */
+.scanbar.failed {
+  background: linear-gradient(180deg, var(--del-bg), var(--surface));
+  border-bottom-color: color-mix(in oklab, var(--sev-high) 35%, var(--border));
+}
+.scanbar.failed .sb-row:hover {
+  background: color-mix(in oklab, var(--sev-high) 7%, transparent);
+}
+.scanbar.failed .sb-glyph {
+  background: var(--sev-high);
+  box-shadow: none;
+}
+.scanbar.failed .sb-glyph::after {
+  animation: none;
+}
+.scanbar.failed .sb-round {
+  color: var(--sev-high);
+}
+.scanbar.failed .sb-row:hover .sb-chev {
+  border-color: var(--sev-high);
+}
+.scanbar.flash {
+  animation: scanbar-flash 0.9s ease;
+}
+@keyframes scanbar-flash {
+  0%,
+  100% {
+    box-shadow: none;
+  }
+  25% {
+    box-shadow: inset 0 0 0 2px var(--sev-high);
+  }
+}
+
+/* stepper / 时间线的失败点:实心红 + ✕,与 done 的实心蓝勾成对 */
+.scanbar .sb-step.failed {
+  color: var(--sev-high);
+  font-weight: 600;
+}
+.scanbar .sb-step.failed .sb-dot,
+.tl.failed .dot {
+  background: var(--sev-high);
+  border-color: var(--sev-high);
+  animation: none;
+}
+.scanbar .sb-step.failed .sb-dot::after,
+.tl.failed .dot::after {
+  content: '✕';
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 7px;
+  color: var(--on-accent);
+}
+.tl.failed .tl-l {
+  color: var(--sev-high);
+}

@@ -1,0 +1,184 @@
+/* ---------- 右:tabs + findings ---------- */
+.right {
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 10px 12px 0;
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+.tab {
+  font-family: var(--mono);
+  padding: 7px 12px 9px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-dim);
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  border-bottom: 2px solid transparent;
+}
+.tab.on {
+  color: var(--text);
+  border-bottom-color: var(--agent);
+}
+.tab-count {
+  font-family: var(--mono);
+  font-size: 10px;
+  margin-left: 5px;
+  color: var(--text-faint);
+}
+.tab-body {
+  padding: 12px;
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+}
+.empty-note,
+.scan-note {
+  color: var(--text-faint);
+  font-size: 12px;
+}
+/* 扫描结束零 finding = 干净通过的正向空态 */
+.findings-clean {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 44px 20px;
+}
+.fc-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--add-bg);
+  color: var(--add);
+  border: 1px solid var(--add-gutter);
+  font-size: 16px;
+  font-weight: 800;
+  margin-bottom: 4px;
+}
+.fc-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.fc-sub {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.fc-cover {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-faint);
+  margin-top: 2px;
+}
+.fc-hint {
+  font-size: 11.5px;
+  color: var(--text-faint);
+  margin-top: 8px;
+  max-width: 270px;
+  line-height: 1.6;
+}
+/* 扫描期零 finding:复用启动浮层的镜片扫描动画(components/LensScanArt),
+   这一屏空着最久,一行短提示既撑不住等待,也容易被读成「干净通过」的结论。 */
+.fscan {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 30px 20px 0;
+}
+.fscan-art {
+  width: 100%;
+  max-width: 292px;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background:
+    radial-gradient(120% 100% at 50% 0%, var(--glow1), transparent 70%),
+    var(--surface-2);
+}
+.fscan-title {
+  margin-top: 15px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.fscan-sub {
+  margin: 6px 0 0;
+  max-width: 280px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--text-faint);
+}
+
+/* 同一份镜片动画压成横幅:列表已有条目时(重跑必然如此)整屏空态没有位置可站。
+   尺寸只改 --lens-* 变量,行的粗细/间距要一起缩,否则五行溢出被裁。 */
+.fscan-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 11px;
+  margin-bottom: 10px;
+  border: 1px solid var(--agent-line);
+  border-radius: 10px;
+  background: var(--agent-soft);
+}
+.fss-art {
+  --lens-pad-y: 8px;
+  --lens-pad-x: 11px;
+  --lens-glass-d: 26px;
+  --lens-clip-r: 12px;
+  --lens-row-h: 4px;
+  --lens-row-gap: 6px;
+  flex: none;
+  width: 96px;
+  height: 60px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.fss-text {
+  min-width: 0;
+}
+.fss-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.fss-sub {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-faint);
+}
+
+.scan-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border: 1px dashed var(--agent-line);
+  border-radius: 9px;
+  background: var(--agent-soft);
+  color: var(--text-dim);
+}
+.scan-note .pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--agent);
+  animation: pulse 2s infinite;
+  flex: none;
+}

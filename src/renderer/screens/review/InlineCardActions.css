@@ -1,0 +1,437 @@
+/* ---------- 内联卡:操作条 / 就地编辑器 / 剔除态 ---------- */
+.c-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 2px 12px 12px;
+}
+.btn {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-dim);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.btn:hover {
+  color: var(--text);
+  border-color: var(--agent-line);
+}
+.btn.f-edit:hover {
+  color: var(--agent-2);
+  border-color: var(--agent-line);
+}
+/* 追问是这张卡的主动作,按 agent 声道着色 */
+.btn.f-ask {
+  background: var(--agent-soft);
+  border-color: var(--agent-line);
+  color: var(--agent-2);
+}
+.btn.f-ask:hover {
+  filter: brightness(1.08);
+  color: var(--agent-2);
+  border-color: var(--agent-line);
+}
+/* 已提交卡只剩追问,徽标推到行尾 */
+.c-actions .sub-tag {
+  margin-left: auto;
+}
+.btn.danger:hover {
+  color: var(--del);
+  border-color: var(--del-gutter);
+}
+.btn.promote {
+  background: var(--human-soft);
+  border-color: var(--human-line);
+  color: var(--human);
+}
+.btn.promote:hover {
+  filter: brightness(1.08);
+  color: var(--human);
+  border-color: var(--human-line);
+}
+/* Discussion 栏活跃线程的提升操作条 */
+.disc-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-soft);
+}
+.reply-hint {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-faint);
+  align-self: center;
+}
+
+/* 活跃线程「清空讨论」工具条:右对齐、克制,悬停/确认才醒目 */
+.thread-tools {
+  display: flex;
+  justify-content: flex-end;
+  padding: 6px 14px 0;
+}
+.thr-clear {
+  font-size: 11px;
+  color: var(--text-faint);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+.thr-clear:hover {
+  color: var(--del);
+  border-color: var(--del-gutter);
+}
+.thr-clear.on {
+  color: var(--del);
+  border-color: var(--del-gutter);
+  background: color-mix(in srgb, var(--del) 12%, transparent);
+}
+
+.c-dismissed {
+  padding: 9px 12px;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+.c-dismissed .dm-x {
+  color: var(--del);
+  font-weight: 600;
+  flex: none;
+}
+.c-dismissed .dm-t {
+  /* 标题已被划掉,退到装饰档,别和还活着的 finding 抢注意力;理由(.dm-reason)是要读的,留在 --text-faint */
+  color: var(--text-deco);
+  text-decoration: line-through;
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.c-dismissed .f-restore {
+  font-size: 10.5px;
+  color: var(--agent-2);
+  border: 1px solid var(--agent-line);
+  background: var(--agent-soft);
+  border-radius: 6px;
+  padding: 3px 9px;
+  cursor: pointer;
+  flex: none;
+}
+
+.c-edit {
+  padding: 11px 13px 12px;
+}
+.fe-meta {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 10px;
+}
+.fe-sev {
+  display: inline-flex;
+  gap: 4px;
+  flex: none;
+}
+.fe-sev button {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.fe-sev button:hover {
+  color: var(--text-dim);
+}
+.fe-sev button.on.high {
+  color: var(--sev-high);
+  background: var(--del-bg);
+  border-color: var(--del-gutter);
+}
+.fe-sev button.on.med {
+  color: var(--sev-med);
+  background: var(--human-soft);
+  border-color: var(--human-line);
+}
+.fe-sev button.on.low {
+  color: var(--sev-low);
+  background: var(--agent-soft);
+  border-color: var(--agent-line);
+}
+/* 下拉要浮在卡外,而卡为了裁圆角设了 overflow:hidden —— 编辑态没有需要裁的内容,放开 */
+.card.editing {
+  overflow: visible;
+}
+.catsel {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+}
+.catsel .cs-clear {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 10px;
+  line-height: 1;
+  color: var(--text-faint);
+  background: transparent;
+  border: 0;
+  padding: 3px;
+  cursor: pointer;
+}
+.catsel .cs-clear:hover {
+  color: var(--text);
+}
+.cs-menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 208px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.cs-opt {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-dim);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+.cs-opt.active {
+  background: var(--agent-soft);
+  color: var(--agent-2);
+}
+.cs-opt.on {
+  font-weight: 600;
+  color: var(--agent-2);
+}
+.cs-empty {
+  font-size: 11px;
+  color: var(--text-faint);
+  padding: 6px 8px;
+}
+.fe-cat {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 5px 9px;
+  color: var(--agent-2);
+  outline: none;
+}
+.fe-cat:focus {
+  border-color: var(--agent-line);
+}
+.fe-field {
+  margin-bottom: 10px;
+}
+.fe-cap {
+  font-family: var(--mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+  margin-bottom: 5px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fe-input,
+.fe-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 10px;
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 12.5px;
+  line-height: 1.6;
+  outline: none;
+}
+.fe-input:focus,
+.fe-textarea:focus {
+  border-color: var(--agent-line);
+}
+.fe-input {
+  font-weight: 600;
+}
+.fe-textarea {
+  resize: vertical;
+  min-height: 76px;
+}
+.fe-code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--code-text);
+  background: var(--bg);
+  white-space: pre;
+  min-height: 56px;
+}
+/* 两枚开关都是 <button>(要能 Tab 到),故按钮默认的边框/底色/内距/字体要抹平回开关的样子 */
+.fe-sugg-tog,
+.ac-up {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-family: var(--sans);
+}
+.fe-sugg-tog:focus-visible,
+.ac-up:focus-visible {
+  outline: 2px solid var(--agent-line);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.fe-sugg-tog .sw,
+.ac-up .sw {
+  width: 30px;
+  height: 17px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  position: relative;
+  transition: 0.18s;
+  flex: none;
+}
+.fe-sugg-tog .sw::after,
+.ac-up .sw::after {
+  content: '';
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--text-deco);
+  transition: 0.18s;
+}
+.c-edit.has-sugg .fe-sugg-tog .sw,
+.ac-up.on .sw {
+  background: var(--agent-soft);
+  border-color: var(--agent-line);
+}
+.c-edit.has-sugg .fe-sugg-tog .sw::after,
+.ac-up.on .sw::after {
+  left: 14px;
+  background: var(--agent);
+}
+.c-edit.has-sugg .fe-sugg-tog .dia {
+  color: var(--agent-2);
+}
+/* 开关只写着 suggestion,不说它是什么;说明跟在同一行,别等展开了才解释。
+   inline-flex 的开关按基线对齐会比文字低半行,故整行改 flex 居中 */
+.fe-sugg-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.fe-sugg-hint {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.fe-sugg {
+  display: none;
+  margin-top: 9px;
+}
+.c-edit.has-sugg .fe-sugg {
+  display: block;
+}
+/* 建线程没成:卡片留在原地,原文一个字不动,这行说清为什么 */
+.fe-err {
+  margin-top: 10px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--sev-high);
+  overflow-wrap: anywhere;
+}
+.fe-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 11px;
+  border-top: 1px solid var(--border-soft);
+}
+.fe-foot .save {
+  background: var(--accent-solid);
+  box-shadow: var(--glow-accent);
+  color: var(--on-solid);
+  font-weight: 600;
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 13px;
+  cursor: pointer;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.fe-foot .save:hover {
+  background: var(--accent-solid-hover);
+}
+/* 同 .cta-badge:实心按钮内的垫子走深色 */
+.fe-foot .save .kbd {
+  font-family: var(--mono);
+  font-size: 10px;
+  background: rgba(0, 0, 0, 0.22);
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+.fe-foot .cancel {
+  font-size: 12px;
+  color: var(--text-dim);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.fe-foot .cancel:hover {
+  color: var(--text);
+  border-color: var(--agent-line);
+}
+.fe-foot .cancel .kbd {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-faint);
+}

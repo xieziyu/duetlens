@@ -1,0 +1,749 @@
+/* ---------- 机审期的实时播报:agent 此刻在读什么 / 搜什么 ---------- */
+/* 常驻第二行。实测首条 finding 中位 169s、p90 302s —— 在它到达之前,
+   横条上除了这一行没有任何东西会变,所以这行必须自己撑起"还活着"的证据。 */
+/* 播报行本身无前缀:进度条与讨论里的在途气泡共用同一副长相,两处宿主只调外边距 ——
+   抄成两份的话,同一件事在两个地方会慢慢长歪。 */
+.sb-live {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.scanbar .sb-live {
+  padding: 0 14px 7px;
+}
+.sb-live .lv-ic {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  font-size: 9px;
+  line-height: 1;
+  background: var(--agent-soft);
+  color: var(--agent-2);
+  box-shadow: 0 0 0 1px var(--agent-line) inset;
+}
+.sb-live .lv-ic.k-finding {
+  background: color-mix(in oklab, var(--sev-med) 16%, transparent);
+  color: var(--sev-med);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--sev-med) 40%, transparent) inset;
+}
+.sb-live .lv-ic.k-idle {
+  background: color-mix(in oklab, var(--text-deco) 16%, transparent);
+  color: var(--text-faint);
+  box-shadow: 0 0 0 1px var(--border) inset;
+}
+.sb-live .lv-verb {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.sb-live .lv-obj {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sb-live .lv-obj em {
+  font-style: normal;
+  color: var(--text-faint);
+}
+/* 本步已耗时:静默期与卡死在界面上长得一样,没有这个数就分不出来 */
+.sb-live .lv-el {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.sb-live.stale .lv-el,
+.sb-live.stale .lv-verb {
+  color: var(--sev-med);
+}
+
+/* 取证覆盖。是覆盖面不是完成度,故只给一根细条,不做主进度(文案与 title 同此口径) */
+.scanbar .sb-cover {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10.5px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+.scanbar .sb-cover .cv-bar {
+  width: 64px;
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--text-deco) 30%, transparent);
+  overflow: hidden;
+}
+/* span 默认 inline,宽高一律被忽略 —— 轨道是 flex item 被 blockify 了,填充没这个便宜 */
+.scanbar .sb-cover .cv-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--agent), var(--agent-2));
+  transition: width 0.4s ease;
+}
+.scanbar .sb-cover b {
+  color: var(--text-dim);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 动作流:进度条展开区与右栏扫描空态共用同一份列表 ---------- */
+/* 滚动语义写在无前缀的 .ff-list:两处宿主只调 max-height。
+   漏一处 overflow,内容就会溢出压到下面的三栏上。 */
+.ff-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.ff-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  min-width: 0;
+}
+.ff-row.now {
+  background: color-mix(in oklab, var(--agent) 8%, transparent);
+}
+.ff-row .ff-t {
+  flex: none;
+  width: 34px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-deco);
+  font-variant-numeric: tabular-nums;
+}
+.ff-row .ff-ic {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  font-size: 8px;
+  background: var(--agent-soft);
+  color: var(--agent-2);
+}
+.ff-row.k-finding .ff-ic {
+  background: color-mix(in oklab, var(--sev-med) 16%, transparent);
+  color: var(--sev-med);
+}
+.ff-row.k-web .ff-ic {
+  background: var(--human-soft);
+  color: var(--human);
+}
+.ff-row .ff-x {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ff-row.now .ff-x {
+  color: var(--text);
+}
+.ff-row .ff-x em {
+  font-style: normal;
+  font-family: var(--sans);
+  color: var(--text-faint);
+}
+/* 连着做同一件事折成计数,不刷屏 */
+.ff-row .ff-n {
+  flex: none;
+  font-size: 10px;
+  color: var(--text-faint);
+  background: color-mix(in oklab, var(--text-deco) 14%, transparent);
+  border-radius: 4px;
+  padding: 0 5px;
+}
+/* 本次动作耗时(agent 上报的 durationMs):既是真数据,又把右缘收齐 */
+.ff-row .ff-d {
+  flex: none;
+  width: 44px;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-deco);
+  font-variant-numeric: tabular-nums;
+}
+
+.scanbar .sb-acts {
+  margin-top: 12px;
+}
+.scanbar .sb-acts .ff-list {
+  max-height: 168px;
+}
+.scanbar .sa-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+.scanbar .sa-head span {
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--text-faint);
+}
+.scanbar .sa-head .sa-sp {
+  flex: 1;
+}
+.scanbar .sa-empty {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+/* 右栏扫描空态里的那份:这一屏空着最久,给它更高的上限 */
+.fscan .fs-feed {
+  width: 100%;
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-soft);
+  text-align: left;
+}
+.fs-feed .ff-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+.fs-feed .ff-head b {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+.fs-feed .ff-head .ff-sp {
+  flex: 1;
+}
+.fs-feed .ff-list {
+  max-height: 232px;
+}
+
+/* agent 内部退避重试:这几十秒本来是纯黑盒,给它一个明确的"在挣扎"信号 */
+.scanbar .sb-retry {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--sev-med);
+  background: color-mix(in oklab, var(--sev-med) 12%, transparent);
+  border: 1px solid color-mix(in oklab, var(--sev-med) 35%, transparent);
+  border-radius: 5px;
+  padding: 1px 7px;
+}
+
+/* 失败详情卡:结论 → 建议 → 原文 → 重试,一条竖线走完 */
+.scanbar .sb-err {
+  margin: 12px 0 0;
+  padding: 11px 13px;
+  border: 1px solid color-mix(in oklab, var(--sev-high) 35%, transparent);
+  border-radius: 9px;
+  background: color-mix(in oklab, var(--sev-high) 5%, transparent);
+}
+.scanbar .se-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--sev-high);
+}
+.scanbar .se-head .ic {
+  font-size: 11px;
+}
+.scanbar .se-advice,
+.scanbar .se-keep {
+  margin: 7px 0 0;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--text-dim);
+}
+.scanbar .se-keep {
+  color: var(--text-faint);
+}
+.scanbar .se-raw {
+  margin-top: 9px;
+  font-size: 11px;
+}
+.scanbar .se-raw summary {
+  cursor: pointer;
+  color: var(--text-faint);
+}
+.scanbar .se-raw summary:hover {
+  color: var(--text-dim);
+}
+.scanbar .se-raw pre {
+  margin: 7px 0 0;
+  padding: 9px 10px;
+  max-height: 180px;
+  overflow: auto;
+  border-radius: 7px;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+/* 开跑前的失败(source / gh / 网络):重跑面板与失败卡共用一份呈现 */
+.launch-err {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in oklab, var(--sev-high) 35%, transparent);
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--sev-high) 6%, transparent);
+}
+.launch-err .le-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--sev-high);
+}
+.launch-err .le-head .ic {
+  font-size: 10.5px;
+}
+.launch-err .le-advice {
+  margin: 7px 0 0;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--text-dim);
+}
+.launch-err .le-raw {
+  margin-top: 8px;
+  font-size: 11px;
+}
+.launch-err .le-raw summary {
+  cursor: pointer;
+  color: var(--text-faint);
+}
+.launch-err .le-raw summary:hover {
+  color: var(--text-dim);
+}
+.launch-err .le-raw pre {
+  margin: 7px 0 0;
+  padding: 9px 10px;
+  max-height: 160px;
+  overflow: auto;
+  border-radius: 7px;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+/* 已在红卡里的,不再套第二层红框 —— 分隔线足够 */
+.scanbar .sb-err .launch-err {
+  margin-top: 11px;
+  padding: 11px 0 0;
+  border: 0;
+  border-top: 1px solid color-mix(in oklab, var(--sev-high) 25%, transparent);
+  border-radius: 0;
+  background: none;
+}
+.scanbar .se-act {
+  margin-top: 11px;
+}
+.scanbar .se-act button {
+  padding: 5px 13px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-3);
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+.scanbar .se-act button:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-2);
+}
+.scanbar .se-act button.primary {
+  border-color: transparent;
+  background: var(--sev-high);
+  /* --sev-high / --agent 深色下都是浅色调(本是给文字用的),白字压上去只有 1.7~3:1;
+     --on-accent 随模式翻转(深色近黑 / 浅色纯白),两边都过。
+     扫描条与时间线上的实心 ✓ / ✕ 同此,包括它们的 hover 变体。 */
+  color: var(--on-accent);
+}
+.scanbar .se-act button.primary:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--sev-high) 85%, black);
+  /* hover 只压深 15%,深色下仍是浅红:跟着基态走 --on-accent,别在这里切回白字 */
+  color: var(--on-accent);
+}
+.scanbar .se-act button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* 状态栏失败胶囊:失败时它只是指路牌,原因在进度条的卡里 */
+.rev-statusbar .sb-status.act {
+  border: 0;
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.rev-statusbar .sb-status.act:hover {
+  background: color-mix(in oklab, var(--sev-high) 18%, transparent);
+}
+.rev-statusbar .sb-why {
+  font-size: 10.5px;
+  opacity: 0.8;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* 窄窗口:阶段短标签只留当前阶段,点位仍在,避免横条换行 */
+@media (max-width: 1180px) {
+  .scanbar .sb-step:not(.active) .sb-lbl {
+    display: none;
+  }
+  .scanbar .sb-seg {
+    width: 18px;
+    margin: 0 7px;
+  }
+}
+
+/* Findings tab 标签上的扫描指示:小转圈,提示 findings 正在实时流入 */
+.tab .tab-spin {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: 6px;
+  border-radius: 50%;
+  border: 1.3px solid var(--agent-line);
+  border-top-color: var(--agent-2);
+  animation: spin 0.8s linear infinite;
+  vertical-align: middle;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* 竖排时间线:机审进度条展开区专用 */
+.timeline {
+  padding: 12px 2px 2px;
+}
+.tl {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 7px 0;
+  font-size: 12.5px;
+  position: relative;
+}
+.tl::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 24px;
+  bottom: -7px;
+  width: 1.5px;
+  background: var(--border);
+}
+.tl:last-child::before {
+  display: none;
+}
+.tl .dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  flex: none;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  z-index: 1;
+  position: relative;
+}
+.tl.done .dot {
+  background: var(--agent);
+  border-color: var(--agent);
+  box-shadow: 0 0 0 2px var(--agent-soft);
+}
+.tl.done .dot::after {
+  content: '✓';
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8px;
+  color: var(--on-accent);
+}
+.tl.done::before {
+  background: var(--agent-line);
+}
+.tl.active .dot {
+  border-color: var(--agent);
+  background: var(--agent-soft);
+  animation: pulse 1.6s infinite;
+}
+.tl .tl-l {
+  color: var(--text-dim);
+}
+.tl.done .tl-l,
+.tl.active .tl-l {
+  color: var(--text);
+}
+.tl.pending {
+  opacity: 0.55;
+}
+.tl .tl-t {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+.tl.active .tl-t {
+  color: var(--agent-2);
+}
+
+/* Findings tab 顶部 tally */
+.fp-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 2px 12px;
+}
+.fp-tally {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.fp-tally b {
+  color: var(--agent-2);
+}
+.fgroup {
+  margin-bottom: 4px;
+}
+.fg-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 1px;
+}
+.fg-head .fg-file {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 70%;
+  direction: rtl;
+  text-align: left;
+}
+.fg-head .fg-n {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-faint);
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0 6px;
+}
+.fg-head .fg-line {
+  flex: 1;
+  height: 1px;
+  background: var(--border-soft);
+}
+.fg-head .fg-absent {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.frow {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  padding: 10px 11px;
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+.frow:hover {
+  border-color: var(--agent-line);
+}
+.frow.kept {
+  border-left: 3px solid var(--agent);
+}
+.frow.submitted {
+  border-left: 3px solid var(--add);
+}
+.frow.dismissed {
+  opacity: 0.5;
+  border-style: dashed;
+}
+.frow.dismissed .fr-title {
+  text-decoration: line-through;
+  color: var(--text-deco);
+}
+/* 徽标数量是**开放**的:严重度 + 分类、本轮新增、复核表态、自检裁决…… 每加一档就多一枚,
+   而分类名长度不受控。不换行的话必然在某个窗宽下把 origin 挤到卡片外面去 —— 那是溢出,
+   不是截断,看起来像渲染坏了。宁可占两行也不许出框。 */
+.fr-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  margin-bottom: 6px;
+}
+.fr-top .origin {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-faint);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.fr-top .origin .d {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.fr-top .origin.agent .d {
+  background: var(--agent);
+}
+.fr-top .origin.human .d {
+  background: var(--human);
+}
+.fr-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.4;
+}
+.fr-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  margin-top: 9px;
+  min-width: 0;
+}
+.fr-foot .anchor {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fr-foot .sugg-tag {
+  align-self: flex-start;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--agent-2);
+}
+/* 操作区独占底行、右对齐,与文件名/suggestion 逐行堆叠,窄栏不再溢出 */
+.fr-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 1px;
+}
+.fr-foot .subm {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--add);
+  border: 1px solid var(--add-gutter);
+  background: var(--add-bg);
+  border-radius: 5px;
+  padding: 1px 7px;
+}
+.triage {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.triage button {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-faint);
+  border-radius: 6px;
+  font-size: 10.5px;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+.triage button:hover {
+  color: var(--text);
+  border-color: var(--agent-line);
+}
+.fr-restore {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--agent-2);
+  border: 1px solid var(--agent-line);
+  background: var(--agent-soft);
+  border-radius: 6px;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+/* 这枚徽标带着 category,而 category 在 ingress 只是任意非空字符串(reportFindingSchema)——
+   长度不受控。父行的 flex-wrap 只挪得动整枚徽标,收不了**单枚过宽**的,所以这里必须自己让步:
+   `0 1 auto` 平时按内容撑开、挤不下才收,收到头用省略号而不是出框。全文由 title 兜底。 */
+.sev {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 7px;
+  border-radius: 5px;
+  height: fit-content;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* 底色/边线一律从本档的 --sev-* 现推,不借 diff(--del-bg)或双声道(--human-soft/--agent-soft)的色板:
+   借过来的话 HIGH 会读成"删除行"、MED 读成"human 发言"、LOW 读成"agent 发言"。
+   混色比例逐档调而非统一:同样比例下琥珀比红显得淡,三档的存在感才对不齐。 */
+.sev.sev-high {
+  color: var(--sev-high);
+  background: color-mix(in oklab, var(--sev-high) 12%, var(--card));
+  border: 1px solid color-mix(in oklab, var(--sev-high) 34%, transparent);
+}
+.sev.sev-medium {
+  color: var(--sev-med);
+  background: color-mix(in oklab, var(--sev-med) 15%, var(--card));
+  border: 1px solid color-mix(in oklab, var(--sev-med) 40%, transparent);
+}
+.sev.sev-low {
+  color: var(--sev-low);
+  background: color-mix(in oklab, var(--sev-low) 10%, var(--card));
+  border: 1px solid color-mix(in oklab, var(--sev-low) 28%, transparent);
+}

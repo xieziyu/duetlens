@@ -3,10 +3,9 @@ import type { Severity } from '@shared/domain';
 import { imeComposing } from '../../keys';
 import { CategorySelect } from './CategorySelect';
 import { describeSendFailure } from './round-error';
+import { SEV_LABEL, SEV_ORDER } from './severity';
 import { useDraftFlag } from './useDraftFlag';
 
-const SEV_LABEL: Record<Severity, string> = { high: 'high', medium: 'med', low: 'low' };
-const SEV_OPTIONS: Severity[] = ['high', 'medium', 'low'];
 /** 升格时正文首行提为标题的长度上限;超长则整段留在说明里,标题由用户自己写。 */
 const TITLE_MAX = 120;
 
@@ -139,7 +138,7 @@ export function AnnotateComposer({
           {up && (
             <div className="fe-meta">
               <span className="fe-sev">
-                {SEV_OPTIONS.map((s) => (
+                {SEV_ORDER.map((s) => (
                   <button
                     key={s}
                     className={`${s === 'medium' ? 'med' : s}${severity === s ? ' on' : ''}`}

@@ -1,0 +1,175 @@
+/* diff-review 三栏;配色 tokens 见 theme/tokens.css。
+   根节点 display:contents —— 顶栏 / 主体 / 状态栏各自落进 App 外壳网格的 top/host/foot。 */
+.rev-root {
+  --left-w: 236px;
+  --right-w: 380px;
+  display: contents;
+}
+
+.rev-empty {
+  grid-area: host;
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--text-faint);
+}
+
+/* 非活跃 tab 的整屏。UA 给 [hidden] 的 display:none 来自 user-agent 层,上面两条 author 规则
+   一律压过它 —— 不补这两条,隐藏的 tab 照样把顶栏/主体/状态栏摊进外壳网格。 */
+.rev-root[hidden],
+.rev-empty[hidden] {
+  display: none;
+}
+
+/* ---------- review 顶栏:只留来源上下文 + 常驻 CTA(运行态见底部状态栏)---------- */
+.rev-topbar {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 48px;
+  padding: 0 14px 0 88px; /* 让开 macOS 交通灯(hiddenInset,本栏即窗口顶栏) */
+  background: linear-gradient(180deg, var(--surface-2), var(--surface));
+  border-bottom: 1px solid var(--border);
+  -webkit-app-region: drag;
+}
+.rev-topbar button,
+.rev-topbar select,
+.rev-topbar .submit-cta {
+  -webkit-app-region: no-drag;
+}
+.rev-topbar .brand {
+  flex: none;
+  margin-right: -4px; /* 品牌与分隔线的间距按视觉收,不用 flex gap 的 12px */
+}
+.rev-topbar .tb-sep {
+  width: 1px;
+  height: 18px;
+  flex: none;
+  background: var(--border);
+}
+.rev-topbar .srcchip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 3px 5px 3px 10px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+}
+.rev-topbar .srcchip .si {
+  color: var(--text-dim);
+}
+.rev-topbar .srcchip .ref {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--agent-2);
+  white-space: nowrap;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 非 github 来源没有外链图标,补回右侧内边距 */
+.rev-topbar .srcchip:not(:has(.ext)) {
+  padding-right: 10px;
+}
+/* github 来源:整枚 chip 是按钮,悬停连图标一起亮起,提示点哪儿都能跳 */
+.rev-topbar button.srcchip {
+  font: inherit;
+  cursor: pointer;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease;
+}
+.rev-topbar button.srcchip:hover {
+  background: var(--agent-soft);
+  border-color: var(--agent-line);
+}
+.rev-topbar .srcchip .ext {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  color: var(--text-faint);
+  transition:
+    background 0.16s ease,
+    color 0.16s ease;
+}
+.rev-topbar button.srcchip:hover .ext {
+  background: var(--agent-line);
+  color: var(--agent-2);
+}
+.rev-topbar .submit-cta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 8px;
+  background: var(--accent-solid);
+  box-shadow: var(--glow-accent);
+  color: var(--on-solid);
+  font-weight: 600;
+  font-size: 12px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.rev-topbar .submit-cta:hover {
+  background: var(--accent-solid-hover);
+}
+/* 按钮内的小垫子往**深**走,不能用半透明白:白垫会把 --accent-solid 冲淡成更亮的蓝,
+   压在上面的白字于是比按钮标签还难读(曾是 2.98:1)。深垫同时对上了 --surface-2/-3 那套"内部凹陷"的语义。 */
+.rev-topbar .submit-cta .cta-badge {
+  font-family: var(--mono);
+  font-size: 10px;
+  background: rgba(0, 0, 0, 0.22);
+  padding: 1px 6px;
+  border-radius: 6px;
+}
+.rev-topbar .source {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.rev-topbar .title {
+  color: var(--text);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rev-topbar .nwo {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+/* 非默认 base 的标记:与 source chip 并列,说明这份改动面是相对谁算的 */
+.rev-topbar .basechip {
+  flex: none;
+  font-size: 11px;
+  color: var(--agent-2);
+  background: var(--agent-soft);
+  border: 1px solid var(--agent-line);
+  border-radius: 6px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+/* 只审一个 commit 的标记:与 basechip 同一档视觉(两者都在说「这次审的范围不是默认的那份」),
+   互斥出现,故不必再区分颜色 */
+.rev-topbar .commitchip {
+  flex: none;
+  font-size: 11px;
+  color: var(--agent-2);
+  background: var(--agent-soft);
+  border: 1px solid var(--agent-line);
+  border-radius: 6px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+.rev-topbar .spacer {
+  flex: 1;
+  min-width: 8px;
+}

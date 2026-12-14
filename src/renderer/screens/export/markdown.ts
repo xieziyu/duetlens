@@ -3,8 +3,7 @@
  * (h1-h4 / blockquote / 无序列表 / ```代码块(含 ```suggestion)/ **粗** `代码` ~~删除线~~)。
  * 输入是本地生成的报告文本;所有文本经 escapeHtml 转义后才拼接,用于 dangerouslySetInnerHTML。
  */
-const escapeHtml = (s: string) =>
-  s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c] as string);
+import { escapeHtml } from '../review/highlight';
 
 const inline = (s: string) =>
   escapeHtml(s)

@@ -5,6 +5,7 @@ import { imeComposing } from '../../keys';
 import { containsHits, matchFilePath, parseFileQuery } from './file-filter';
 import { FileMenuTrigger, useFileActions } from './FileActions';
 import { buildTreeRows, subtreeDirs, type FileHit, type TreeRow } from './file-tree-model';
+import { basename, parentDir } from '../../utils/paths';
 
 /** 文件状态字母标记(对齐 GitHub 惯例:A/D/M/R)。 */
 const STATUS_TAG: Record<FileStatus, string> = {
@@ -44,7 +45,7 @@ function groupByDir(hits: FileHit[]): DirGroup[] {
   const groups: DirGroup[] = [];
   const index = new Map<string, DirGroup>();
   for (const h of hits) {
-    const dir = dirname(h.file.path);
+    const dir = parentDir(h.file.path);
     let g = index.get(dir);
     if (!g) {
       g = { dir, files: [] };
@@ -453,14 +454,4 @@ function TreeIcon() {
       <path d="M4 5h6M8 5v14M8 12h10M8 19h10M13 5h7" />
     </svg>
   );
-}
-
-function basename(p: string): string {
-  const i = p.lastIndexOf('/');
-  return i < 0 ? p : p.slice(i + 1);
-}
-
-function dirname(p: string): string {
-  const i = p.lastIndexOf('/');
-  return i < 0 ? '' : p.slice(0, i);
 }

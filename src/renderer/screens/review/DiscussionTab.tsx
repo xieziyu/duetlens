@@ -7,8 +7,7 @@ import { LiveReply } from './LiveReply';
 import { renderMarkdown } from './markdown';
 import { ProposalCard } from './ProposalCard';
 import { stripIpcWrapper } from './round-error';
-
-const basename = (p: string) => p.split('/').pop() ?? p;
+import { basename } from '../../utils/paths';
 
 /** 稳定空数组:每次现造会让下游 memo 每帧失效。 */
 const EMPTY_STREAMS: ReplyStream[] = [];

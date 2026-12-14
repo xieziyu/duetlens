@@ -51,8 +51,7 @@
   /* 实心按钮:深一档天蓝 + 白字。曾是 .585 —— 白字只有 4.11:1,且按钮上再叠半透明层就更低 */
   --accent-solid:oklch(.54 .165 246); --on-solid:#fff;
   --human:#e8a24d; --human-soft:rgba(232,162,77,.13); --human-line:rgba(232,162,77,.4);
-  --on-accent:#07141d; --hover:rgba(255,255,255,.02);
-  --sel:color-mix(in oklab,var(--agent) 28%,transparent); --scroll:#262c38; --scroll-h:#323a48;
+  --on-accent:#07141d; --hover:rgba(255,255,255,.02); --scroll:#262c38;
   --shadow:0 8px 24px -14px rgba(0,0,0,.7);
   --glow1:color-mix(in oklab,var(--agent) 9%,transparent); --glow2:rgba(232,162,77,.045);
   /* ===== COLOR THEME (data-theme) — Duetlens · dark ===== */
@@ -81,8 +80,7 @@
   --agent:oklch(.50 .145 252); --agent-2:oklch(.43 .155 254); --agent-soft:color-mix(in oklab,var(--agent) 9%,transparent); --agent-line:color-mix(in oklab,var(--agent) 28%,transparent);
   --accent-solid:oklch(.49 .16 253); --on-solid:#fff;
   --human:oklch(.56 .145 50); --human-soft:color-mix(in oklab,var(--human) 11%,transparent); --human-line:color-mix(in oklab,var(--human) 32%,transparent);
-  --on-accent:#ffffff; --hover:color-mix(in oklab,var(--text) 4%,transparent);
-  --sel:color-mix(in oklab,var(--agent) 15%,transparent); --scroll:oklch(86% .01 250); --scroll-h:oklch(78% .013 250);
+  --on-accent:#ffffff; --hover:color-mix(in oklab,var(--text) 4%,transparent); --scroll:oklch(86% .01 250);
   /* 阴影带底色的色相,不用纯黑:近白面上纯黑阴影会发灰发脏 */
   --shadow:0 1px 2px oklch(38% .05 258/.06),0 8px 22px -14px oklch(38% .06 258/.24);
   --glow1:color-mix(in oklab,var(--agent) 5%,transparent); --glow2:color-mix(in oklab,var(--human) 4%,transparent);
@@ -117,8 +115,7 @@
   --agent:oklch(.50 .145 252); --agent-2:oklch(.43 .155 254); --agent-soft:color-mix(in oklab,var(--agent) 9%,transparent); --agent-line:color-mix(in oklab,var(--agent) 28%,transparent);
   --accent-solid:oklch(.49 .16 253); --on-solid:#fff;
   --human:oklch(.55 .15 52); --human-soft:color-mix(in oklab,var(--human) 12%,transparent); --human-line:color-mix(in oklab,var(--human) 32%,transparent);
-  --on-accent:#ffffff; --hover:color-mix(in oklab,var(--text) 4%,transparent);
-  --sel:color-mix(in oklab,var(--agent) 15%,transparent); --scroll:oklch(86% .022 84); --scroll-h:oklch(78% .030 82);
+  --on-accent:#ffffff; --hover:color-mix(in oklab,var(--text) 4%,transparent); --scroll:oklch(86% .022 84);
   /* 阴影取纸的色相而非蓝灰,否则暖纸上的投影发青 */
   --shadow:0 1px 2px oklch(38% .05 68/.07),0 8px 22px -14px oklch(38% .06 68/.26);
   --glow1:color-mix(in oklab,var(--agent) 5%,transparent); --glow2:color-mix(in oklab,var(--human) 5%,transparent);
@@ -146,7 +143,7 @@
      63% 在那儿只有 4.48。65% 同时给选中态的 -soft 底留出被吃掉的那一档。 */
   --text:oklch(92.5% .012 88); --text-dim:oklch(70% .016 84); --text-faint:oklch(65% .017 82); --text-deco:oklch(49% .015 78);
   --hover:color-mix(in oklab,oklch(90% .04 82) 3%,transparent);
-  --scroll:oklch(26% .016 72); --scroll-h:oklch(32% .018 72);
+  --scroll:oklch(26% .016 72);
   --shadow:0 8px 24px -14px oklch(10% .02 60/.75);
   --code-text:oklch(86% .012 85);
   --c:oklch(62% .022 80);
@@ -179,8 +176,7 @@
   --human-line:color-mix(in oklab,var(--human) 40%,transparent);
   /* agent / human / sev-high 三档实底在深色下都是浅色,压在上面的字必须近黑 */
   --on-accent:#0d1117; --hover:rgba(255,255,255,.035);
-  --sel:color-mix(in oklab,var(--agent) 28%,transparent);
-  --scroll:#30363d; --scroll-h:#484f58;
+  --scroll:#30363d;
   --shadow:0 8px 24px -14px rgba(1,4,9,.8);
   --glow1:transparent; --glow2:transparent;
   --code-text:#f0f6fc;
@@ -218,8 +214,7 @@
   --human-soft:color-mix(in oklab,var(--human) 11%,transparent);
   --human-line:color-mix(in oklab,var(--human) 32%,transparent);
   --on-accent:#ffffff; --hover:rgba(31,35,40,.045);
-  --sel:color-mix(in oklab,var(--agent) 15%,transparent);
-  --scroll:#d1d9e0; --scroll-h:#b3bcc5;
+  --scroll:#d1d9e0;
   /* GitHub 浅色几乎不投影:一根 1px 的实边 + 一层极淡的扩散 */
   --shadow:0 1px 0 rgba(31,35,40,.04),0 1px 3px rgba(66,74,83,.12);
   --glow1:transparent; --glow2:transparent;
@@ -260,8 +255,7 @@
   --human-soft:color-mix(in oklab,var(--human) 15%,transparent);
   --human-line:color-mix(in oklab,var(--human) 42%,transparent);
   --on-accent:oklch(11.5% .035 288); --hover:oklch(85% .12 200/.05);
-  --sel:color-mix(in oklab,var(--agent) 28%,transparent);
-  --scroll:oklch(27% .05 292); --scroll-h:oklch(35% .07 294);
+  --scroll:oklch(27% .05 292);
   --shadow:0 8px 26px -14px oklch(4% .04 290/.85);
   --glow1:color-mix(in oklab,var(--agent) 13%,transparent); --glow2:color-mix(in oklab,var(--human) 8%,transparent);
   /* 光晕取比按钮本体更亮的一档紫:直接拿 --accent-solid 去发光,在夜色里几乎看不出来 */
@@ -298,8 +292,7 @@
   --human-soft:color-mix(in oklab,oklch(.74 .21 345) 22%,transparent);
   --human-line:color-mix(in oklab,oklch(.64 .23 345) 60%,transparent);
   --on-accent:#ffffff; --hover:color-mix(in oklab,oklch(.55 .20 300) 7%,transparent);
-  --sel:color-mix(in oklab,oklch(.72 .17 202) 26%,transparent);
-  --scroll:oklch(83% .05 294); --scroll-h:oklch(73% .08 296);
+  --scroll:oklch(83% .05 294);
   --shadow:0 1px 2px oklch(30% .12 300/.08),0 8px 22px -14px oklch(30% .14 300/.32);
   --glow1:color-mix(in oklab,oklch(.70 .16 200) 12%,transparent); --glow2:color-mix(in oklab,oklch(.68 .22 345) 10%,transparent);
   /* 白昼档只留一圈近处的溢色:浅底上大半径光晕只会糊成一团脏紫 */
@@ -337,8 +330,7 @@
   --human-soft:color-mix(in oklab,var(--human) 15%,transparent);
   --human-line:color-mix(in oklab,var(--human) 40%,transparent);
   --on-accent:oklch(13% .024 218); --hover:oklch(88% .06 200/.045);
-  --sel:color-mix(in oklab,var(--agent) 26%,transparent);
-  --scroll:oklch(28% .032 216); --scroll-h:oklch(36% .040 214);
+  --scroll:oklch(28% .032 216);
   --shadow:0 8px 26px -14px oklch(5% .024 218/.85);
   --glow1:color-mix(in oklab,var(--agent) 10%,transparent); --glow2:color-mix(in oklab,var(--human) 6%,transparent);
   --code-text:oklch(88% .016 214);
@@ -370,8 +362,7 @@
   --human-soft:color-mix(in oklab,oklch(.76 .12 68) 26%,transparent);
   --human-line:color-mix(in oklab,oklch(.64 .13 62) 55%,transparent);
   --on-accent:#ffffff; --hover:color-mix(in oklab,var(--text) 4.5%,transparent);
-  --sel:color-mix(in oklab,oklch(.72 .12 198) 26%,transparent);
-  --scroll:oklch(84% .028 192); --scroll-h:oklch(74% .040 192);
+  --scroll:oklch(84% .028 192);
   --shadow:0 1px 2px oklch(35% .06 215/.08),0 8px 22px -14px oklch(35% .07 215/.30);
   --glow1:color-mix(in oklab,oklch(.70 .12 195) 10%,transparent); --glow2:color-mix(in oklab,oklch(.70 .12 70) 8%,transparent);
   --code-text:oklch(21% .022 215);

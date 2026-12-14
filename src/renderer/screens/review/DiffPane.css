@@ -1,0 +1,561 @@
+/* ---------- 中:diff ---------- */
+/* 中栏外壳。存在的唯一理由是给 ⌘F 检索条一个**不滚动**的定位基准 ——
+   检索条放进 .diff 里会随内容滚开,点上一处 / 下一处时它自己先跑掉。 */
+.diff-col {
+  /* 声明在外壳而非 .diff:检索条是 .diff-col 的子元素,要靠它算 top */
+  --diff-bar-h: 30px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  /* 检索条按中栏实宽退化,而非窗口宽:中栏宽度由两侧栏拖拽决定,与视口无关 */
+  container-type: inline-size;
+}
+.diff {
+  flex: 1;
+  background: var(--bg);
+  /* 横滚只归各 .code-scroll;整栏可横滚会把文件头、hunk 头、内联卡片一起推出视口 */
+  overflow-x: hidden;
+  /* 列头常驻顶部,所有 scrollIntoView 落点(file-header / off-diff 段)都要让开它 */
+  scroll-padding-top: var(--diff-bar-h);
+}
+/* diff 列头:改动总量 + 视图切换。随滚动常驻在中栏顶部,file-header 的 sticky 顶点让开它 */
+.diff-bar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--diff-bar-h);
+  padding: 0 10px 0 16px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+.diff-bar .db-stat {
+  display: flex;
+  gap: 7px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.diff-bar .db-stat .a {
+  color: var(--add);
+}
+.diff-bar .db-stat .d {
+  color: var(--del);
+}
+.diff-bar .db-spacer {
+  flex: 1;
+}
+.diff-bar .db-seg {
+  display: flex;
+  gap: 2px;
+  padding: 1.5px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-3);
+}
+.diff-bar .db-seg button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+.diff-bar .db-seg button svg {
+  opacity: 0.85;
+}
+.diff-bar .db-seg button:hover {
+  color: var(--text-dim);
+}
+.diff-bar .db-seg button.on {
+  background: var(--agent-soft);
+  color: var(--agent-2);
+}
+/* ---------- ⌘F:diff 内容检索 ---------- */
+/* 两档命中色。只画字不改 DOM(CSS Custom Highlight API),故只有 background / color 一类
+   属性可用 —— 圆角、边框在 ::highlight() 里无效,不必尝试。 */
+::highlight(dl-find) {
+  background: var(--find-hl);
+}
+::highlight(dl-find-cur) {
+  background: var(--find-hl-on);
+  color: var(--find-hl-fg);
+}
+.dfind {
+  position: absolute;
+  top: calc(var(--diff-bar-h) + 6px);
+  right: 14px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: min(342px, calc(100% - 28px));
+  height: 28px;
+  padding: 0 4px 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.dfind .dfi {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  /* 挤到零宽就没法看自己输了什么;宁可让计数先省略也要留住输入框 */
+  min-width: 76px;
+}
+.dfind .dopts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dfind .mag {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--text-deco);
+}
+.dfind input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text);
+}
+.dfind input::placeholder {
+  color: var(--text-deco);
+}
+.dfind .cnt {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* 无结果只改边线与计数色,不动输入框底色:输的字仍要清清楚楚 */
+.dfind.none {
+  border-color: var(--del-gutter);
+}
+.dfind.none .cnt {
+  color: var(--del);
+}
+.dfind .dsep {
+  flex: none;
+  width: 1px;
+  height: 15px;
+  background: var(--border-soft);
+}
+.dfind button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 11px;
+  cursor: pointer;
+}
+.dfind .dnav {
+  width: 22px;
+}
+.dfind .dopt {
+  padding: 0 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+/* 不能用 --hover:它是 2% 白,专为铺在 --bg 上的宽行设计的;这几枚 22px 按钮坐在 --card 上,
+   那点叠色在深色下等于没有,悬停毫无反馈。改用实打实的表面阶梯 + 提亮文字。 */
+.dfind button:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text);
+}
+.dfind button.on {
+  background: var(--agent-soft);
+  color: var(--agent-2);
+}
+/* 选中态的 hover 要**单独写**:通用 hover 是 (0,3,1),.on 只有 (0,2,1),
+   不补这条的话悬停在已选开关上会被刷成未选样式,看起来像点了没生效。 */
+.dfind button.on:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--agent) 24%, transparent);
+  color: var(--agent-2);
+}
+.dfind button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+/* 两侧栏拉满时中栏只剩 ~340px:撤掉两枚开关(smart-case 仍在),保住输入框与前后跳 */
+@container (max-width: 440px) {
+  .dfind {
+    right: 8px;
+    width: calc(100% - 16px);
+  }
+  .dfind .dopts {
+    display: none;
+  }
+}
+
+.diff-empty,
+.diff-note {
+  padding: 16px;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+/* 文件标识两行:文件名为主、目录路径为辅;右侧计量与操作分组,避免长路径把状态挤扁 */
+.file-header {
+  position: sticky;
+  top: var(--diff-bar-h, 0px);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 9px 12px 9px 16px;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+  /* 中栏宽度由两侧栏拖拽决定,与窗口宽度无关,故按容器而非视口退化 */
+  container-type: inline-size;
+}
+.file-header .fh-id {
+  display: flex;
+  flex: 1 1 120px;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.file-header .fh-line1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.file-header .fh-name {
+  font-family: var(--mono);
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.15px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.file-header .fh-open-name {
+  border: 0;
+  padding: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.file-header .fh-open-name:hover:not([aria-disabled='true']) {
+  color: var(--agent-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.file-header .fh-file-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  margin-left: auto;
+}
+/* direction:rtl 让省略号落在头部,保留更有辨识度的尾部目录 */
+.file-header .fh-path {
+  direction: rtl;
+  text-align: left;
+  max-width: 100%;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.file-header .fh-path bdi {
+  direction: ltr;
+}
+.file-header .fh-rename {
+  color: var(--human);
+  opacity: 0.85;
+}
+.file-header .fh-meta {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  justify-content: flex-end;
+  margin-left: auto;
+}
+.file-header .fh-fnd {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--human-line);
+  background: var(--human-soft);
+  color: var(--sev-med);
+  font-size: 11px;
+  font-weight: 500;
+}
+.file-header .fh-num {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.file-header .fh-num .a {
+  color: var(--add);
+}
+.file-header .fh-num .d {
+  color: var(--del);
+}
+.file-header .fh-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+@container (max-width: 390px) {
+  .file-header .fh-meta {
+    flex-basis: 100%;
+  }
+}
+
+.file-action-split {
+  display: inline-flex;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+.file-action-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+.file-action-icon svg,
+.file-action-menu svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.file-action-icon:hover,
+.file-action-icon[aria-expanded='true'] {
+  background: var(--surface-3);
+  color: var(--text);
+}
+.file-action-icon.file-action-arrow {
+  width: 19px;
+  border-left: 1px solid var(--border);
+  border-radius: 0 5px 5px 0;
+}
+.file-action-icon.editor-open {
+  width: auto;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.file-action-icon.editor-open:hover:not([aria-disabled='true']) {
+  border-color: var(--agent-line);
+  background: var(--agent-soft);
+}
+.editor-open-split .file-action-icon.editor-open {
+  height: 24px;
+  border: 0;
+  background: transparent;
+}
+.editor-open-split .file-action-arrow {
+  width: 16px;
+}
+.editor-glyph {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+}
+.editor-glyph .editor-brand {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+}
+.editor-glyph svg {
+  width: 12px;
+  height: 12px;
+}
+[aria-disabled='true'] > .editor-glyph {
+  opacity: 0.55;
+}
+.file-action-tip {
+  position: fixed;
+  z-index: 63;
+  inset: 0 auto auto 0;
+  visibility: hidden;
+  display: grid;
+  gap: 2px;
+  width: max-content;
+  max-width: min(260px, calc(100vw - 12px));
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-3);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.28);
+  color: var(--text);
+  font-size: 11.5px;
+  line-height: 1.5;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+.file-action-tip-reason {
+  color: var(--text-dim);
+}
+.file-action-menu {
+  position: fixed;
+  z-index: 62;
+  width: min(224px, calc(100vw - 12px));
+  max-height: calc(100vh - 12px);
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.file-action-menu button {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 29px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.file-action-menu button:hover,
+.file-action-menu button:focus-visible {
+  background: var(--surface-3);
+  outline: none;
+}
+.file-action-menu button[aria-disabled='true'],
+.file-action-menu small {
+  color: var(--text-faint);
+}
+.file-action-menu small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+}
+.file-action-menu .file-editor-default {
+  margin: 0 0 0 auto;
+  align-self: center;
+}
+.file-action-menu .file-menu-divider {
+  margin: 3px 0;
+  border-top: 1px solid var(--border);
+}
+.file-action-status {
+  position: fixed;
+  z-index: 61;
+  right: 12px;
+  bottom: 36px;
+  max-width: min(410px, calc(100vw - 24px));
+  pointer-events: none;
+}
+.file-action-toast {
+  display: grid;
+  gap: 3px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.file-action-toast code {
+  color: var(--text-faint);
+  font-size: 11px;
+}
+.file-action-toast span {
+  color: var(--sev-med);
+}
+/* 非常规文件状态 pill(新增/删除/重命名/二进制) */
+.fstat {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+}
+.fstat.added {
+  color: var(--add);
+  border-color: var(--add-gutter);
+  background: var(--add-bg);
+}
+.fstat.deleted {
+  color: var(--del);
+  border-color: var(--del-gutter);
+  background: var(--del-bg);
+}
+.fstat.renamed {
+  color: var(--agent-2);
+  border-color: var(--agent-line);
+  background: var(--agent-soft);
+}
+.fstat.binary {
+  color: var(--text-faint);
+}
+.diff-file {
+  border-bottom: 1px solid var(--border);
+  /* 离屏文件跳过布局与绘制,大幅降低大 PR 与多 tab 下的帧开销 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+/* ⌘F 检索开启时解除离屏跳过,确保所有文件文本节点均可建立 CSS Highlight Range */
+.diff-col.finding .diff-file {
+  content-visibility: visible;
+}

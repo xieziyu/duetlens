@@ -10,6 +10,7 @@ import {
   type ReviewPromptView,
 } from '@shared/prompt';
 import { imeComposing } from '../keys';
+import { basename } from '../utils/paths';
 import './PromptRulesScreen.css';
 
 // 三层审核规则提示词编辑器。
@@ -55,7 +56,6 @@ function tildify(p: string, globalPath: string): string {
 }
 
 const repoDirOf = (projectPath: string): string => projectPath.replace(/\/\.duetlens\/review\.md$/, '');
-const basename = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
 
 /** 某节在指定层之下最近一层的继承文本(供「＋ 覆盖此节」起编与继承提示)。 */
 function belowText(s: PromptLayerSection, layer: EditablePromptLayer): { layer: PromptLayer; text: string } {
