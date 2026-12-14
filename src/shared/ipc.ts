@@ -508,7 +508,6 @@ export interface DuetlensApi {
     promoteDiscussion(reviewId: string, discussionId: string): Promise<Finding>;
     /** 用户就地编辑 finding 可编辑字段(与 codex update_finding 同一落库路径)。 */
     updateFinding(reviewId: string, input: FindingEditInput): Promise<Finding>;
-    /** 编辑审核总结正文(提交屏 review body 来源);落库后返回并经 `review` 事件回推。 */
     /** 把保留且未提交的 findings 组成一次 GitHub PR review 原子提交(仅 github-pr source)。 */
     submit(reviewId: string, input: SubmitReviewInput): Promise<SubmitReviewResult>;
     /** 用系统默认浏览器打开该 review 的来源页面(目前仅 github-pr 有网页可开)。 */

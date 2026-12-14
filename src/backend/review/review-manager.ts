@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { isProposalUndoBlocked, isUnscanned, REVIEW_RETENTION_MS, scanDoneStatus } from '@shared/domain';
+import { isUnscanned, REVIEW_RETENTION_MS, scanDoneStatus } from '@shared/domain';
 import type {
   AgentKind,
   AgentModelInfo,
@@ -7,10 +7,6 @@ import type {
   Finding,
   FindingProposal,
   Message,
-  ProposalBefore,
-  ProposalStatus,
-  ProposalTriageBefore,
-  ProposalUpdateBefore,
   Review,
   ReviewIntensity,
   ReviewRound,
@@ -19,10 +15,26 @@ import type {
   UiSettings,
 } from '@shared/domain';
 import type { AgentErrorKind } from '@shared/agent-events';
-import { EDITOR_LABELS, isEditorId, preferredEditor, type EditorId } from '@shared/editor';
+import type { EditorId } from '@shared/editor';
 import type { PrContext } from '@shared/github-context';
 import { changedFilesBetween, parseUnifiedDiff, type DiffFile } from '@shared/diff';
-import type { AddFindingInput, BusyReview, DiffStatInput, FindingEditInput, LatestDiffResult, LiveCapacity, OpenInEditorResult, RecentReview, RerunInput, ResolveFilePathResult, ReviewEvent, ReviewScopes, ReviewStartStage, ScopeState, StartScanInput, SubmitReviewInput, SubmitReviewResult } from '@shared/ipc';
+import type {
+  AddFindingInput,
+  BusyReview,
+  FindingEditInput,
+  LatestDiffResult,
+  LiveCapacity,
+  OpenInEditorResult,
+  RecentReview,
+  RerunInput,
+  ResolveFilePathResult,
+  ReviewEvent,
+  ReviewScopes,
+  ReviewStartStage,
+  StartScanInput,
+  SubmitReviewInput,
+  SubmitReviewResult,
+} from '@shared/ipc';
 import { LIVE_SESSION_LIMIT_CODE, PI_TOOLSET_NOT_READ_ONLY_CODE, SANDBOX_NOT_APPLIED_CODE } from '@shared/ipc';
 import { isCodexProtocolError } from '@shared/codex';
 import type { PromptSaveInput, ReviewPromptView } from '@shared/prompt';
@@ -37,71 +49,15 @@ import { buildRerunPrompt } from '../prompt/rerun-prompt';
 import { buildScanPrompt } from '../prompt/scan-prompt';
 import { createSource } from '../source/create-source';
 import { fetchPrContextForReview } from '../source/github-pr-context';
-import { resolveGitButlerCheckout } from '../source/gitbutler-workspace';
 import { checkEnvironment } from '../env/environment-check';
-import { listInstalledEditors } from '../env/editors';
 import type { EnvCheckOptions, EnvironmentReport } from '@shared/environment';
 import { setToolPath } from '../config/tool-paths';
-import { run } from '../source/exec';
 import type { ReviewTarget, Source } from '../source/source';
-import {
-  checkGhAuth,
-  diffStat,
-  getRepoRemote,
-  prBaseChain,
-  inferLocalRepo,
-  inspectRepo,
-  listLocalBranches,
-  listOpenPrs,
-  listPrCommits,
-  previewPr,
-} from '../source/source-discovery';
-import {
-  PR_COMMITS_CAP,
-  type DiffStat,
-  type LocalBranchList,
-  type PrAncestor,
-  type PrCommit,
-  type PrPreview,
-  type PrSummary,
-  type RepoInspection,
-  type RepoRemoteInfo,
-} from '@shared/source-discovery';
+import { openReviewFileInEditor, resolveReviewFilePath } from './editor-service';
 import { GhReviewSubmitter, type GitHubSubmitter } from './github-submitter';
-import { resolveLocalReviewFile } from './local-file';
+import { ProposalService } from './proposal-service';
 import { AgentTurnError, ReviewSession, type ReviewSessionEvents } from './review-session';
-
-/**
- * 已提交到 GitHub 的 finding,正文类字段锁定。UI 早就按这条画(卡片的 `writable` 排除 submitted),
- * 但提案是条**没有界面把关**的写路径 —— 不在权威层拦一道,本地记录会与已发出去的评论对不上。
- *
- * 只锁内容,不锁裁决:剔除/恢复是 reviewer 对「这条要不要继续追」的判断,
- * 已提交的追评项照样可以剔(见 findings-submit.md)。
- */
-function assertContentWritable(f: Finding, action: string): void {
-  if (f.submission === 'submitted')
-    throw new Error(`这条 finding 已提交到 GitHub,内容已锁定,无法${action}对它的修改提案。`);
-}
-
-/**
- * 只拍这次应用**真正改动过**的那几个字段的旧值。
- * 拍全量的话,撤销会把应用之后 reviewer 自己的编辑一并回滚 —— 提案只降了个 severity,
- * 撤销却连带把他重写过的正文换回旧版。
- *
- * 按前后值比,而不是按 patch 点名的键:改写正文会连带清掉复核说明与过时的 suggestion、
- * 并把正文轮次推到本轮(见 ReviewStore.updateFinding),这几下没人点名,却同样要能撤回来。
- */
-function snapshotPatched(before: Finding, after: Finding): ProposalUpdateBefore {
-  const snapshot: ProposalUpdateBefore = {};
-  if (after.severity !== before.severity) snapshot.severity = before.severity;
-  if (after.category !== before.category) snapshot.category = before.category;
-  if (after.title !== before.title) snapshot.title = before.title;
-  if (after.body !== before.body) snapshot.body = before.body;
-  if (after.suggestion !== before.suggestion) snapshot.suggestion = before.suggestion;
-  if (after.resolutionNote !== before.resolutionNote) snapshot.resolutionNote = before.resolutionNote;
-  if (after.bodyRound !== before.bodyRound) snapshot.bodyRound = before.bodyRound;
-  return snapshot;
-}
+import { ScopeService } from './scope-service';
 
 /**
  * 由持久化的 review 反推 source 定位。**baseRef 必须一并带上** —— 漏掉它,复审与续接会
@@ -148,7 +104,6 @@ class SessionReleasedError extends Error {
   }
 }
 
-// 演示用内置 fixture(source 层接好前,让 app 能端到端跑一遍真实审核)。
 /**
  * session 事件 → IPC ReviewEvent 的转发表。写成 keyof 映射而非一串 `session.on(...)`:
  * ReviewSessionEvents 新增一条事件却忘了在这里转发,编译期即报缺属性
@@ -212,9 +167,6 @@ export function describeRoundFailure(cause: unknown): {
  * main 侧 review 编排入口:持久化 + 活跃 ReviewSession,把领域事件归一成 IPC ReviewEvent 外发。
  * IPC 层订阅本类 'review-event' 转发到 renderer(见 backend/ipc)。
  */
-/** 容器提交列表的缓存时限;屏幕开着期间 PR 有新 push,最多这么久后切换器能看到。 */
-const SCOPE_COMMITS_TTL_MS = 60_000;
-
 export class ReviewManager extends EventEmitter {
   /** 活跃会话;按 Map 插入序当 LRU,访问时 touch 到队尾。 */
   private readonly sessions = new Map<string, ReviewSession>();
@@ -229,12 +181,12 @@ export class ReviewManager extends EventEmitter {
    * 见 {@link teardownEpoch}。不清理:代次归零会让在途的旧代次重新对上,反而放它登记回来。
    */
   private readonly teardowns = new Map<string, number>();
-  /**
-   * 各 PR 容器的提交列表缓存。切换器每次打开都要重算各范围的机审状态(本地库,毫秒级),
-   * 但提交列表走 gh 要 1~3 次往返,而它只在 PR 被 push 时才变 —— 容器重跑机审时清掉
-   * (那是唯一会拿到新 head 的路径),再加 TTL 兜住屏幕开着期间的新 push。
-   */
-  private readonly scopeCommits = new Map<string, { commits: PrCommit[]; at: number }>();
+  private readonly proposals: ProposalService;
+  private readonly scopes: ScopeService;
+  /** @internal 供 spike:scope 校验提交列表缓存失效。 */
+  get scopeCommits() {
+    return this.scopes.scopeCommits;
+  }
   private readonly maxLiveSessions: number;
   /** 已预留、会话还没建出来的位子数,见 {@link reserveCapacity}。 */
   private pendingSessions = 0;
@@ -258,6 +210,8 @@ export class ReviewManager extends EventEmitter {
     this.maxLiveSessions = opts?.maxLiveSessions ?? 4;
     this.submitter = opts?.submitter ?? new GhReviewSubmitter();
     this.pi = opts?.pi;
+    this.proposals = new ProposalService(this.store, (e) => this.forward(e));
+    this.scopes = new ScopeService(this.store);
     this.applyToolPaths(this.store.getUiSettings());
   }
 
@@ -291,57 +245,6 @@ export class ReviewManager extends EventEmitter {
     return checkEnvironment({ codexHome: this.codexHome, deep: opts?.deep });
   }
 
-  // ---- 入口发起页的来源发现(只读预检/列举,不进入 review 生命周期)----
-  checkGhAuth(): Promise<boolean> {
-    return checkGhAuth();
-  }
-
-  previewPr(ref: string, repoPath?: string): Promise<PrPreview> {
-    return previewPr(ref, repoPath);
-  }
-
-  listOpenPrs(opts: { nwo?: string; repoPath?: string }): Promise<PrSummary[]> {
-    return listOpenPrs(opts);
-  }
-
-  getRepoRemote(repoPath: string): Promise<RepoRemoteInfo> {
-    return getRepoRemote(repoPath);
-  }
-
-  /** 由 PR owner/repo 反推本机 clone 路径,以历史审核用过的仓库路径为优先候选。 */
-  inferLocalRepo(nwo: string): Promise<string | null> {
-    return inferLocalRepo(nwo, this.store.listRepoPaths());
-  }
-
-  listLocalBranches(repoPath: string, baseRef?: string): Promise<LocalBranchList> {
-    return listLocalBranches(repoPath, baseRef);
-  }
-
-  inspectRepo(repoPath: string): Promise<RepoInspection> {
-    return inspectRepo(repoPath);
-  }
-
-  /** 被审 PR 的祖先链(stacked PR 的形状);非 stacked 只有一环。 */
-  prBaseChain(ref: string, repoPath?: string): Promise<PrAncestor[]> {
-    return prBaseChain(ref, repoPath);
-  }
-
-  /** PR 里的 commit(旧→新);供入口选择只审其中一个提交。 */
-  listPrCommits(ref: string, repoPath?: string): Promise<PrCommit[]> {
-    return listPrCommits(ref, repoPath);
-  }
-
-  /** 按所选 base 现算改动面(入口切 base 后刷新计量)。 */
-  diffStat(input: DiffStatInput): Promise<DiffStat> {
-    return diffStat({
-      source: input.source,
-      ref: input.ref,
-      baseRef: input.baseRef,
-      headRef: input.headRef,
-      repoPath: input.repoPath ?? '',
-    });
-  }
-
   listRepoPaths(limit?: number): string[] {
     return this.store.listRepoPaths(limit);
   }
@@ -350,59 +253,17 @@ export class ReviewManager extends EventEmitter {
     return this.store.getReview(id);
   }
 
-  async resolveFilePath(reviewId: string, filePath: string): Promise<ResolveFilePathResult> {
-    const review = this.store.getReview(reviewId);
-    if (!review) return { ok: false, message: '找不到该审核' };
-    const file = await this.resolveReviewFile(review, filePath);
-    return file.ok ? { ok: true, path: file.path } : file;
+  resolveFilePath(reviewId: string, filePath: string): Promise<ResolveFilePathResult> {
+    return resolveReviewFilePath(this.store, reviewId, filePath);
   }
 
-  private async resolveReviewFile(review: Review, filePath: string) {
-    let repoPath = review.repoPath;
-    if (repoPath && review.source === 'gitbutler-vbranch') {
-      const checkout = await resolveGitButlerCheckout(repoPath, review.sourceRef);
-      if (!checkout.ok) return checkout;
-      repoPath = checkout.repoPath;
-    }
-    const file = await resolveLocalReviewFile(repoPath, filePath);
-    return file.ok ? { ...file, repoPath } : file;
-  }
-
-  async openInEditor(reviewId: string, filePath: string, line?: number, editor?: EditorId | null): Promise<OpenInEditorResult> {
-    const review = this.store.getReview(reviewId);
-    if (!review) return { ok: false, message: '找不到该审核' };
-    const file = await this.resolveReviewFile(review, filePath);
-    if (!file.ok) return file;
-    if (!file.realPath) return { ok: false, message: '本地文件不存在，可能已删除或当前工作区未包含此文件' };
-    if (line !== undefined && (!Number.isSafeInteger(line) || line < 1)) {
-      return { ok: false, message: '无效的文件行号' };
-    }
-
-    const setting = editor === undefined ? this.store.getUiSettings().defaultEditor : editor;
-    if (setting !== null && !isEditorId(setting)) return { ok: false, message: '不支持该编辑器' };
-    const selected = preferredEditor(setting, await listInstalledEditors());
-    if (!selected) {
-      return { ok: false, message: setting ? `未检测到 ${EDITOR_LABELS[setting]}` : '未检测到 VS Code 或 Cursor' };
-    }
-
-    // CLI 会将路径中以冒号分隔的纯数字段解释成行列号。
-    const ambiguousLine = line !== undefined && file.realPath.split(':').slice(1).some((part) => !Number.isNaN(Number(part)));
-    const args = line === undefined || ambiguousLine ? [file.realPath] : ['--goto', `${file.realPath}:${line}`];
-    const sha = this.store.getRound(reviewId, review.currentRound)?.headSha ?? review.headRef;
-    const fileChanged = sha && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/i.test(sha) && file.repoPath
-      ? run('git', ['-C', file.repoPath, '--literal-pathspecs', 'diff', '--name-only', '--no-ext-diff', '--no-textconv', sha, '--', filePath])
-          .then((output) => output.length > 0, () => false)
-      : Promise.resolve(false);
-    try {
-      const [, changed] = await Promise.all([run(selected.executable, args), fileChanged]);
-      const warnings = [
-        ...(changed ? ['本地文件与审核版本不同，行号可能有偏差'] : []),
-        ...(ambiguousLine ? ['该文件名无法通过编辑器命令定位行号'] : []),
-      ];
-      return warnings.length ? { ok: true, warning: warnings.join('。') } : { ok: true };
-    } catch {
-      return { ok: false, message: `无法在 ${EDITOR_LABELS[selected.id]} 中打开文件` };
-    }
+  openInEditor(
+    reviewId: string,
+    filePath: string,
+    line?: number,
+    editor?: EditorId | null,
+  ): Promise<OpenInEditorResult> {
+    return openReviewFileInEditor(this.store, reviewId, filePath, line, editor);
   }
 
   getFindings(reviewId: string): Finding[] {
@@ -479,21 +340,8 @@ export class ReviewManager extends EventEmitter {
   }
 
   /**
-   * 读被审文件新侧完整内容(DiffPane 展开 diff 外上下文)。
-   * 活跃会话在场时用其 source(读的是审核时快照);否则按持久化 target 临时重建 source 读一次。
-   */
-  /**
-   * 三处建 MCP providers 的共用装配。
-   * searchCode 随 source 有无而定(github-pr 无本地代码树,缺省即让 MCP 不声明该工具);
-   * findingFile 走库而非内存 —— 复审轮要裁决的是上一轮报的条目,不在本次会话的 findings 里。
-   */
-  /**
    * 拉 PR 协作上下文(首轮与复审共用)。非 github-pr source 直接为 null;
-   * gh 拉不到时 fetchPrContextForReview 降级为空上下文而非抛错 —— 少一份参考材料照常审,
-   * 但那份空壳不该被当成"拿到了",故按 fetchedAt 收敛成 null。
-   *
-   * `round === 1` 不取 inline thread:首轮 prompt 本就不注入它们,而它是这份查询里最贵的一块 ——
-   * 拉回来只为丢掉,等于让用户在入口多等一次大 PR 的往返。
+   * `round === 1` 不取 inline thread:首轮 prompt 不注入它们。
    */
   private async prContext(review: Review, round: number): Promise<PrContext | null> {
     if (review.source !== 'github-pr') return null;
@@ -589,159 +437,16 @@ export class ReviewManager extends EventEmitter {
     return this.store.listProposals(reviewId);
   }
 
-  /**
-   * 采纳一条 agent 提案:按 kind 走既有的落库路径(与用户手动操作同一条),
-   * 并把旧值记进提案供「↩ 撤销」还原。
-   *
-   * 剔除刻意**不**记 autoClosed —— 那一格的语义是「复核判定代码里已经没有了」,
-   * 而这里是 reviewer 看过 agent 的论证后点的头,属他自己的判断,下一轮不该被回归逻辑翻掉
-   * (见 isAutoClosedFixed)。理由存 agent 的原话,照常注入下一轮复审。
-   */
   applyProposal(reviewId: string, proposalId: string): FindingProposal {
-    const p = this.requireProposal(reviewId, proposalId);
-    if (p.status === 'applied') return p;
-
-    // finding 的改动与提案的落定必须同进同退:分两次提交的话,第二步一挂就留下
-    // 「finding 已改、卡片还写着待确认」的半状态,重试还会拿这个错误现状去拍新快照。
-    // 事件一律等事务提交后再发 —— 回滚掉的改动不该先一步上屏。
-    const written = this.store.transaction(() => {
-      if (p.kind === 'create') {
-        const input = p.patch;
-        // 提案出自哪条讨论就落在哪条:另起一条新讨论会把这段论证过程与 finding 拆散。
-        // 但只在**同一个文件**上才提升 —— 锚到别处的提案与这条讨论无关,提升会把它挂错地方。
-        const disc = this.store.getDiscussion(p.discussionId);
-        const promotable = disc?.kind === 'user' && disc.file === input.file && disc.line != null;
-        const finding = promotable
-          ? this.store.promoteDiscussion(p.discussionId, {
-              severity: input.severity,
-              category: input.category ?? null,
-              title: input.title,
-              body: input.body,
-              suggestion: input.suggestion ?? null,
-            })
-          // 这条是 agent 在追问轮提出、reviewer 采纳后才落库的 —— 报出它的是 followup turn。
-          // 不传就会和迁移前的未知存量一样留 NULL,把真实的追问产出混进「无从判断」那一堆。
-          : this.store.addFinding(reviewId, input, 'agent', undefined, 'followup');
-        // promoteDiscussion 用的是 discussion 的行号,而卡片上写的是提案里的 —— agent 常会在
-        // 框选范围内给出更准的一行。以卡片所示为准,否则采纳到手的锚点和看到的不是一个。
-        // 只在提案给了真实行号时改:setFindingAnchor 的 0 是「脱锚降级为摘要」(见 anchorDropped),
-        // 而 report_finding 的 schema 允许 line=0,照传就会把一条新 finding 直接降级掉。
-        if (promotable && input.line > 0 && finding.line !== input.line)
-          this.store.setFindingAnchor(finding.id, input.line);
-        const created = this.store.getFinding(finding.id) ?? finding;
-        return {
-          finding: created,
-          discussion: this.store.getDiscussion(created.discussionId),
-          proposal: this.resolveProposal(proposalId, 'applied', { findingId: created.id }),
-        };
-      }
-
-      const before = this.store.getFinding(p.findingId);
-      if (!before) throw new Error(`finding 不存在: ${p.findingId}`);
-      if (p.kind === 'update') {
-        assertContentWritable(before, '应用');
-        this.store.updateFinding({ findingId: p.findingId, ...p.patch });
-      } else {
-        this.store.setTriage(
-          p.findingId,
-          p.kind === 'dismiss' ? 'dismiss' : 'open',
-          p.kind === 'dismiss' ? p.patch.reason : null,
-        );
-      }
-      const after = this.store.getFinding(p.findingId);
-      const before_ =
-        p.kind === 'update'
-          ? snapshotPatched(before, after ?? before)
-          : { triage: before.triage, dismissReason: before.dismissReason, autoClosed: before.autoClosed };
-      return {
-        finding: after,
-        discussion: null,
-        proposal: this.resolveProposal(proposalId, 'applied', { before: before_ }),
-      };
-    });
-    return this.publish(reviewId, written);
+    return this.proposals.apply(reviewId, proposalId);
   }
 
-  /**
-   * 忽略一条提案:只落定去向,不碰 finding。卡片留在对话里,之后仍可重新应用。
-   *
-   * 已应用的必须走 {@link undoProposal}:在这里直接标成 skipped 的话,改动仍留在 finding 里,
-   * 卡片却写着「已忽略」并给出「重新应用」—— 那一下还会把已经被它改过的当前值拍成新快照,
-   * 从此撤销回的是它自己写下的东西,留痕与撤销一起失真。
-   */
   skipProposal(reviewId: string, proposalId: string): FindingProposal {
-    const p = this.requireProposal(reviewId, proposalId);
-    if (p.status === 'applied')
-      throw new Error('该提案已应用,要收回改动请点「撤销」,不能直接标为已忽略。');
-    // 只落定提案自己,没有 finding 侧的写,单条 UPDATE 本身即原子
-    const next = this.resolveProposal(proposalId, 'skipped');
-    this.forward({ reviewId, type: 'finding-proposal', payload: next });
-    return next;
+    return this.proposals.skip(reviewId, proposalId);
   }
 
-  /**
-   * 撤销一条已采纳的提案:按落库的旧值还原,提案退回「已忽略」(仍可重新应用)。
-   * create 无从撤销 —— 新建的 finding 由用户自己剔除/删除,别在这里替他决定。
-   */
   undoProposal(reviewId: string, proposalId: string): FindingProposal {
-    const p = this.requireProposal(reviewId, proposalId);
-    if (p.status !== 'applied' || p.kind === 'create' || !p.before || !p.findingId)
-      throw new Error('该提案无法撤销');
-    const written = this.store.transaction(() => {
-      const current = this.store.getFinding(p.findingId);
-      // 应用之后又被改过就不再撤:撤销写的是应用前的旧值,那会把后来的判断一起顶掉,
-      // 而这既不是提案的功劳也不是他要的。要回退就手动改,别在这里替他做主。
-      if (isProposalUndoBlocked(p, current))
-        throw new Error('这条 finding 在应用之后又被改过,撤销会覆盖那次改动 —— 请手动调整。');
-      if (p.kind === 'update') {
-        if (current) assertContentWritable(current, '撤销');
-        // 快照只含该提案动过的字段,所以这一还原不会碰 reviewer 在应用之后自己改的其他字段
-        // 逐字写回,不借 updateFinding —— 那条路会把这次回滚当成一次新的正文改写,
-        // 顺手清掉应用之后新写下的复核说明(见 ReviewStore.restoreFinding)
-        this.store.restoreFinding(p.findingId, p.before as ProposalUpdateBefore);
-      } else {
-        // 走 restoreTriage 而非 setTriage:后者会把 auto_closed 清零,复核自动结案的条目
-        // 撤销后就变成「reviewer 亲手剔的」,下一轮回归不再自动恢复
-        this.store.restoreTriage(p.findingId, p.before as ProposalTriageBefore);
-      }
-      return {
-        finding: this.store.getFinding(p.findingId),
-        discussion: null,
-        proposal: this.resolveProposal(proposalId, 'skipped'),
-      };
-    });
-    return this.publish(reviewId, written);
-  }
-
-  private requireProposal(reviewId: string, proposalId: string): FindingProposal {
-    const p = this.store.getProposal(proposalId);
-    if (!p) throw new Error(`提案不存在: ${proposalId}`);
-    // 串号会把改动写到另一条 review 名下的 finding 上,两边数据都被污染(同 sendMessage 的校验)
-    if (p.reviewId !== reviewId) throw new Error(`提案不属于本次审核: ${proposalId}`);
-    return p;
-  }
-
-  /** 落定提案状态(纯写,不发事件)—— 调用方在事务内用它,提交后再统一外发。 */
-  private resolveProposal(
-    proposalId: string,
-    status: ProposalStatus,
-    opts: { before?: ProposalBefore; findingId?: string } = {},
-  ): FindingProposal {
-    const next = this.store.setProposalStatus(proposalId, status, opts);
-    if (!next) throw new Error(`提案不存在: ${proposalId}`);
-    return next;
-  }
-
-  /** 事务提交之后再把这一批改动外发。回滚掉的东西不该先一步上屏。 */
-  private publish(
-    reviewId: string,
-    written: { finding: Finding | null; discussion: Discussion | null; proposal: FindingProposal },
-  ): FindingProposal {
-    if (written.finding) this.forward({ reviewId, type: 'finding', payload: written.finding });
-    if (written.discussion)
-      this.forward({ reviewId, type: 'discussion', payload: written.discussion });
-    this.forward({ reviewId, type: 'finding-proposal', payload: written.proposal });
-    return written.proposal;
+    return this.proposals.undo(reviewId, proposalId);
   }
 
   /**
@@ -897,7 +602,7 @@ export class ReviewManager extends EventEmitter {
     const ids = [...this.store.listChildren(reviewId).map((c) => c.id), reviewId];
     await Promise.all(ids.map((id) => this.teardown(id)));
     this.store.deleteReview(reviewId);
-    this.scopeCommits.delete(reviewId);
+    this.scopes.invalidate(reviewId);
     for (const id of ids) this.diffCache.delete(id);
     // 第一次 teardown 释放会话要 await,那期间来的追问读到的还是删除前的行,会照常续接上来。
     // 再拆一次收掉它:此后新来的续接第一步就查不到 review,这条路到此为止。
@@ -1137,113 +842,12 @@ export class ReviewManager extends EventEmitter {
     return this.store.listRounds(reviewId);
   }
 
-  /** 一个范围(容器或子行)的现状,供切换器逐行显示。 */
-  private scopeStateOf(review: Review): ScopeState {
-    const findings = this.store.listFindings(review.id);
-    return {
-      reviewId: review.id,
-      status: review.status,
-      currentRound: review.currentRound,
-      findingCount: findings.length,
-      submittableCount: findings.filter((f) => isSubmittable(f, review.currentRound)).length,
-      submittedCount: findings.filter((f) => f.submission === 'submitted').length,
-    };
+  listScopes(parentId: string): Promise<ReviewScopes> {
+    return this.scopes.listScopes(parentId);
   }
 
-  /**
-   * 某个 PR 容器下可切换的审核范围:整个 PR + 它的每个 commit(旧→新,与 PR 的 commits 页同序)。
-   * 还没打开过的 commit 没有 review 行,那几行的 reviewId 为 null(点它才现建,见 {@link openScope})。
-   */
-  async listScopes(parentId: string): Promise<ReviewScopes> {
-    const parent = this.requireContainer(parentId);
-    const commits = await this.prCommitsOf(parent);
-    const byHead = new Map(this.store.listChildren(parentId).map((c) => [c.headRef ?? '', c]));
-    return {
-      pr: this.scopeStateOf(parent),
-      commits: commits.map((commit) => {
-        const child = byHead.get(commit.oid);
-        return {
-          commit,
-          ...(child
-            ? this.scopeStateOf(child)
-            : {
-                reviewId: null,
-                status: null,
-                currentRound: null,
-                findingCount: 0,
-                submittableCount: 0,
-                submittedCount: 0,
-              }),
-        };
-      }),
-      capped: commits.length >= PR_COMMITS_CAP,
-    };
-  }
-
-  private async prCommitsOf(parent: Review): Promise<PrCommit[]> {
-    const hit = this.scopeCommits.get(parent.id);
-    if (hit && Date.now() - hit.at < SCOPE_COMMITS_TTL_MS) return hit.commits;
-    const commits = await listPrCommits(parent.sourceRef, parent.repoPath ?? undefined);
-    this.scopeCommits.set(parent.id, { commits, at: Date.now() });
-    return commits;
-  }
-
-  /**
-   * 切到 PR 里某个 commit 的范围。已建过就直接返回;没有则现拉它相对父提交的 diff 建一条子 review。
-   *
-   * **不建轮次、不占会话位、不 launch** —— 切范围只是换一份改动面来看,机审由用户按需触发
-   * (见 {@link startScan})。中途失败不留半张记录,同 startReview 的约定。
-   */
-  async openScope(parentId: string, sha: string): Promise<Review> {
-    const parent = this.requireContainer(parentId);
-    const existing = this.store.getChildByHead(parentId, sha);
-    if (existing) {
-      this.store.setActiveScope(parentId, sha);
-      return existing;
-    }
-    const source = createSource({
-      source: 'github-pr',
-      ref: parent.sourceRef,
-      headRef: sha,
-      repoPath: parent.repoPath ?? '',
-    });
-    let child: Review | undefined;
-    try {
-      const prepared = await source.prepare();
-      const rawDiff = await source.getDiff();
-      // 拉取要几秒,这段里另一次 openScope(⌥↓ 连按、或落位与点击撞上)可能已经把同一个 sha
-      // 建出来了。此刻再查一次并让给它,两条同 sha 的子行就不会各持一份 diff 与 findings。
-      const raced = this.store.getChildByHead(parentId, sha);
-      if (raced) {
-        this.store.setActiveScope(parentId, sha);
-        return raced;
-      }
-      child = this.store.createReview({
-        source: parent.source,
-        sourceRef: parent.sourceRef,
-        // 钉住 commit 时基线只能是它的父提交,容器选的 base 在这里不参与定位(见 ReviewTarget.headRef)
-        baseRef: null,
-        headRef: sha,
-        parentReviewId: parentId,
-        repoPath: parent.repoPath,
-        title: prepared.title,
-        // 审核配置继承容器:同一个 PR 的几个范围用不同 agent/模型/强度审,结论之间就没法比
-        agent: parent.agent,
-        model: parent.model,
-        reasoningEffort: parent.reasoningEffort,
-        intensity: parent.intensity,
-        currentRound: 0,
-        status: scanDoneStatus(parent.source),
-      });
-      this.store.setDiff(child.id, rawDiff);
-      this.store.setActiveScope(parentId, sha);
-      return child;
-    } catch (e) {
-      if (child) this.store.deleteReview(child.id);
-      throw e;
-    } finally {
-      await source.dispose().catch(() => undefined);
-    }
+  openScope(parentId: string, sha: string): Promise<Review> {
+    return this.scopes.openScope(parentId, sha);
   }
 
   /**
@@ -1266,29 +870,8 @@ export class ReviewManager extends EventEmitter {
     return this.launchRound(review, { round: 1, note: input.note ?? null, intensity, onStage });
   }
 
-  /**
-   * 该容器的其它范围里还有多少条待提交。GitHub 一份 review 只认一个 commit_id,故各范围各自提交 ——
-   * 提交屏用这个数提一句「别处还有」,免得用户提完 PR 那份就以为全发出去了。
-   */
   scopePending(reviewId: string): number {
-    return this.store
-      .listChildren(reviewId)
-      .reduce(
-        (n, c) => n + this.store.listFindings(c.id).filter((f) => isSubmittable(f, c.currentRound)).length,
-        0,
-      );
-  }
-
-  /** 范围只挂在顶层的 github-pr review 下;子行与本地来源都没有「PR 里的提交」这回事。 */
-  private requireContainer(reviewId: string): Review {
-    const review = this.store.getReview(reviewId);
-    if (!review) throw new Error(`review 不存在: ${reviewId}`);
-    if (review.source !== 'github-pr') throw new Error('只有 GitHub PR 的审核才有提交范围可切换');
-    if (review.parentReviewId) throw new Error('这已经是一个提交范围,不能再往下分');
-    // 本功能之前发起的「只审一个提交」是顶层行,但它的 diff 快照就是那个提交的 ——
-    // 拿它当容器的话,「整个 PR」那一档会指着一份 commit 级的改动面。
-    if (review.headRef) throw new Error('这条审核发起时就钉死在一个提交上,没有整个 PR 的范围');
-    return review;
+    return this.scopes.scopePending(reviewId);
   }
 
   getActiveScope(reviewId: string): string | null {
@@ -1398,7 +981,7 @@ export class ReviewManager extends EventEmitter {
     opts.onStage?.('resolve');
     await this.teardown(reviewId);
     // 重跑会按 PR 当前 head 重新 prepare,提交列表可能已经不是缓存里那份
-    this.scopeCommits.delete(reviewId);
+    this.scopes.invalidate(reviewId);
     // 代次在 teardown 之后取:本轮要作废的是这次拆完之后又来的释放/删除。
     const epoch = this.teardownEpoch(reviewId);
     // 刚腾出的位子立刻占住:下面还要 await 好几步拉取,期间被别的发起抢走的话,
