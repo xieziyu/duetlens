@@ -4,6 +4,36 @@ Only **user-visible** changes are recorded here. Internal refactors, docs and CI
 listed — read `git log` for those. Versions follow [Semantic Versioning](https://semver.org/);
 while on `0.x`, the minor position doubles as the breaking-change position.
 
+## [0.15.0] - 2026-12-14
+
+### Improved
+
+- **Faster cold start, review loading, and large-diff browsing, with a smaller app bundle.** Window
+  creation no longer waits for login shell environment probing; secondary screens now load on
+  demand, syntax-highlighting grammars load lazily by file extension with a line-level cache, and
+  rendering overhead during streaming replies and diff scrolling is reduced. Local branch discovery
+  now runs concurrently, SQLite adds 8 query indexes with tuned WAL runtime settings, and the app
+  package excludes `better-sqlite3` build sources and intermediates. (#133)
+
+### Fixed
+
+- **Fixed background review tabs clearing the active tab's `⌘F` diff search highlights.** Hidden
+  background tabs previously updated global `CSS.highlights` when review events arrived, wiping out
+  search highlights in the foreground tab. Only the active tab now manages search highlights, and
+  background tabs pause live-reply timer polling. (#133)
+- **Fixed recently toggled viewed-file or tab states being lost when leaving a review immediately.**
+  The 400ms save debounce timer was previously cancelled on unmount, dropping unsaved state; toggling
+  the collapse-on-viewed setting also re-fetched state and reset open collapse states. Pending UI
+  state now flushes before unmount, and changing that setting no longer resets current fold states.
+  (#133)
+
+### Upgrade notes
+
+- On first launch, the database migrates automatically from v26 to v27 to add 8 query indexes
+  without changing tables or existing columns. Version 0.14.0 can continue using the migrated
+  database without manual steps.
+- The update is available through the in-app updater.
+
 ## [0.14.0] - 2026-11-12
 
 ### Added
@@ -723,6 +753,7 @@ while on `0.x`, the minor position doubles as the breaking-change position.
 
 First public release.
 
+[0.15.0]: https://github.com/xieziyu/duetlens/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/xieziyu/duetlens/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/xieziyu/duetlens/compare/v0.12.2...v0.13.0
 [0.12.2]: https://github.com/xieziyu/duetlens/compare/v0.12.1...v0.12.2
