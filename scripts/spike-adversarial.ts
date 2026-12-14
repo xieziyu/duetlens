@@ -20,12 +20,12 @@ import {
 import { gitGrep } from '../src/backend/source/git-grep';
 import { selfCheckRoster } from '../src/backend/review/review-session';
 import { run } from '../src/backend/source/exec';
+import type { JudgeFindingInput } from '../src/shared/domain';
 import {
   judgeFindingSchema,
   reportFindingSchema,
   updateFindingSchema,
-  type JudgeFindingInput,
-} from '../src/shared/domain';
+} from '../src/shared/domain-schemas';
 import { MCP_TOOL } from '../src/shared/mcp-contract';
 
 const log = (m: string) => process.stdout.write(`[adversarial] ${m}\n`);

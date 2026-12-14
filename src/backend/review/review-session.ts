@@ -10,11 +10,7 @@ import {
 } from '../mcp/duetlens-mcp-server';
 import {
   isAutoClosedFixed,
-  judgeFindingSchema,
   MACHINE_TURN_KINDS,
-  reportFindingSchema,
-  resolveFindingSchema,
-  updateFindingSchema,
   type Discussion,
   type Finding,
   type FindingProposal,
@@ -25,6 +21,12 @@ import {
   type TurnKind,
   type WriteSummaryInput,
 } from '@shared/domain';
+import {
+  judgeFindingSchema,
+  reportFindingSchema,
+  resolveFindingSchema,
+  updateFindingSchema,
+} from '@shared/domain-schemas';
 import { findDuplicate, isRestatedFinding } from '@shared/finding-dedupe';
 import {
   FOLLOWUP_REPLY_FAILED_CODE,
@@ -37,6 +39,10 @@ import type { AgentEvent, ConversationalAgent } from '../agent/conversational-ag
 import type { ReviewStore } from '../db/review-store';
 import { BUILTIN_BASE_INSTRUCTIONS } from '../prompt/review-prompt';
 import { DEFAULT_SCAN_PROMPT } from '../prompt/scan-prompt';
+import { ReplyStream } from './reply-stream';
+import { buildFollowupPrompt, selfCheckPrompt, selfCheckRoster } from './session-prompts';
+
+export { selfCheckRoster };
 
 /**
  * 一轮机审因 agent 侧 turn 失败而中止。带上归因是为了让上层能落库、让 UI 能给出处置建议 ——
@@ -80,73 +86,6 @@ export class SessionDisposedError extends Error {
 }
 
 /**
- * 对抗强度:扫描/复审 turn 之后追加的自检轮指令。
- *
- * 两处刻意的设计,别改回去:
- *
- * 1. **裁决排在补漏之前**。旧版把「审你没报的地方」标成"更重要",于是这一轮的产出压在
- *    recall 上 —— 而 agent 审核的主要失效模式是幻觉 finding(引用一条并不存在的调用路径),
- *    不是漏报。噪声比漏报更毒:它训练人忽略整个审核通道。
- *
- * 2. **判据要求重新取证,而不是"再想一遍"**。同一个 thread 里让模型推翻自己十分钟前的结论,
- *    对抗的是承诺一致性偏差,典型产出是"我复核了一遍,结论仍然成立"。但工具返回值是它没法
- *    对其保持一致的 ground truth —— 被迫重读原文时,编出来的引用会当场塌掉。
- *    硬闸在 MCP 侧(judge_finding 要求本轮取过证),这里只交代规矩。
- *
- * findings 清单**内联注入**而不依赖会话记忆:agent 的 auto-compact 会摘要掉历史,
- * 连 report_finding 回传的 id 都可能被摘走,那时 agent 凭记忆调 judge_finding 会引用错 id。
- * 清单内联后这一轮对 compact 免疫 —— 判据来自 prompt,证据来自本轮工具调用。
- */
-/**
- * 本轮自检要裁决哪些 finding。
- *
- * 判据是 `lastSeenRound` 而非 `round`(首报轮次):复审轮里 agent 用 `resolve_finding` 判
- * still_present 的既有条目仍挂着首报轮次,按 round 取就一条都选不中 —— 于是复审轮要么整轮
- * 跳过自检,要么只裁本轮新报的那几条。而「仍存在」恰恰是最该被证伪的结论:它决定要不要给
- * 作者追发一条评论。
- *
- * 排除已剔除与自动结案的:前者 reviewer 已经判过,后者本轮已认定修好,都没有可裁的东西。
- */
-export function selfCheckRoster(findings: readonly Finding[], round: number): Finding[] {
-  return findings.filter(
-    (f) => f.lastSeenRound === round && f.triage !== 'dismiss' && !isAutoClosedFixed(f),
-  );
-}
-
-export function selfCheckPrompt(findings: readonly Finding[]): string {
-  const list = findings
-    .map((f) => `- ${f.id} · [${f.severity}] ${f.title}(${f.file}:${f.line})`)
-    .join('\n');
-  return `现在做一轮对抗式自检。**先裁决已报的,再补没报的** —— 顺序别反过来。
-
-## 一、逐条裁决你已上报的 finding
-
-本轮已上报(id · 严重度 · 标题 · 锚点):
-${list}
-
-对**每一条**:先用 get_file(带行区间,只取锚点附近那一段)或 search_code 重新读回它引用的原文,
-再用 judge_finding 下裁决。默认它是假的 —— 逐条回答:这条成立所必需的前提是什么?
-那个前提在代码里由谁保证?找得到保证的那条就不成立。
-
-- confirmed:重读原文后反例仍然站得住,且你能指出具体是哪一行让它成立。
-- refuted:前提不存在 / 已有 guard / 路径不可达 / 属可接受差异 —— 指出那处代码在哪。
-- cannot_verify:取证不足以判定。**查无实据不等于成立**,拿不准就选它,不要凑成 confirmed。
-
-judge_finding 只是给 reviewer 看的标注,不会改动 finding 的严重度或去留 —— 如实裁决即可,
-不必顾虑"判了 refuted 会不会把问题弄没"。
-
-## 二、再补你没报的地方
-
-哪个函数、边界或错误分支你只是扫过、并未真正构造反例去验证?对这些补一次证伪。
-发现真实且可复现的新问题才 report_finding,已报过的不要重复;**没找到就不报**,
-凑数的猜测比漏报更坏。
-
-## 三、收尾
-
-重新调用一次 write_summary(整份取代扫描时那次),写清自检后的结论。`;
-}
-
-/**
  * 一个 turn 的「提案而非落库」上下文。收集篮由**调用方**持有:同一线程可以并发追问,
  * 记在 session 上会被后一条清掉,提案就再也挂不上产生它的那句回复。
  */
@@ -159,81 +98,6 @@ type TurnOutcome =
   | { kind: 'ok'; reply: string }
   | { kind: 'stopped' }
   | { kind: 'failed'; error: string; errorKind: AgentErrorKind };
-
-/**
- * delta 的合流窗口。逐 token 外发是几百条 IPC 换同一屏文字,而 50ms 的滞后在屏上看不出来;
- * 合流只作用于**外发**,{@link TurnWaiter.reply} 仍逐条累加 —— 落库文本与叫停取证都依赖它逐字为真。
- */
-const STREAM_FLUSH_MS = 50;
-
-/**
- * 一条追问的流式回执。生命周期与那一问的 turn 同宽:起跑、逐段出字、收尾各发一次事件,
- * renderer 据此把「排队中 / 在跑 / 已中断」画成同一个气泡的三个阶段。
- *
- * 收尾**必须先把残余 delta 吐净**:留在缓冲里的那截会排在落库消息之后到达,
- * 于是一条已经定稿的回复旁边又冒出半句在途文本。
- */
-class ReplyStream {
-  private pending = '';
-  private timer: ReturnType<typeof setTimeout> | null = null;
-  private turnId = '';
-  private ended = false;
-
-  constructor(
-    private readonly discussionId: string,
-    private readonly emit: <K extends keyof ReviewSessionEvents>(
-      event: K,
-      payload: ReviewSessionEvents[K],
-    ) => void,
-  ) {}
-
-  /**
-   * 这一问出队了(此前一直排在扫描/前一问后面)。**报在出队那一刻,不等 turn/start 应答** ——
-   * 那一个来回里到达的工具事件找不到归属,会被记进机审动作流(顶高「改动文件已读 N/M」),
-   * 而这一问的取证行反倒空着。turnId 此刻还不知道,由 {@link identify} 稍后补。
-   */
-  started(): void {
-    if (this.ended) return;
-    this.emit('reply-started', { discussionId: this.discussionId });
-  }
-
-  /** turn/start 应答到手;此后的 delta 与收尾都带得上 id。 */
-  identify(turnId: string): void {
-    this.turnId = turnId;
-  }
-
-  delta(text: string): void {
-    if (this.ended || !text) return;
-    this.pending += text;
-    this.timer ??= setTimeout(() => this.flush(), STREAM_FLUSH_MS);
-  }
-
-  flush(): void {
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-    if (!this.pending) return;
-    const text = this.pending;
-    this.pending = '';
-    this.emit('reply-delta', { discussionId: this.discussionId, turnId: this.turnId, text });
-  }
-
-  /** 幂等:失败路径会经就地判定与外层 catch 各走一次。 */
-  end(outcome: 'ok' | 'failed' | 'stopped'): void {
-    if (this.ended) return;
-    this.flush();
-    this.ended = true;
-    this.emit('reply-ended', { discussionId: this.discussionId, turnId: this.turnId, outcome });
-  }
-}
-
-/**
- * 一个 turn 是为谁跑的。**叫停只作用于机审那几个** —— 追问 turn 也要等终局、
- * 也登记在 {@link ReviewSession.stopTargets} 里,但它是用户刚问出去的那句话,不该被
- * 「停止机审」顺手打断(扫描自然收尾后,队里的追问紧接着就开跑)。
- */
-// TurnKind 现在是领域枚举(要落库进 finding 的来源列),定义在 shared/domain。
 
 /** turn 的终局:agent 侧的完成/失败,或我们主动叫停/释放会话。 */
 type TurnEnd =
@@ -274,49 +138,6 @@ interface StopTarget {
   begin: (gate: Promise<void>) => void;
   /** 打断成功:本次等待就地按「已停止」收尾,不再等 agent 的终局 */
   stop: () => void;
-}
-
-/** 追问时重述的历史条数上限;够唤起线程脉络,又不至于把整条对话再喂一遍。 */
-const FOLLOWUP_RECAP = 6;
-
-/** 注入追问的 finding 现状快照(正文截断,够对齐口径即可)。 */
-const STATE_EXCERPT = 600;
-
-function findingStateBlock(f: Finding): string {
-  const body = f.body.trim();
-  const lines = [
-    `- 当前严重度:${f.severity}${f.category ? ` · ${f.category}` : ''}`,
-    `- 当前正文:${body.length > STATE_EXCERPT ? `${body.slice(0, STATE_EXCERPT)}…` : body || '(空)'}`,
-  ];
-  if (f.triage === 'dismiss')
-    lines.push(`- 状态:已剔除${f.dismissReason ? `,理由:${f.dismissReason}` : ''}`);
-  return lines.join('\n');
-}
-
-/**
- * 追问轮的回写口径。与旧版相反 —— 旧版要求「除非我明确说回写,否则别动」,
- * 于是 agent 每次都以「按规则我不回写」收尾,一件本可以一键完成的事要人再说一遍。
- * 现在这些工具在追问轮不落库,只生成待确认卡片,所以让它想到就提,由 reviewer 点。
- */
-const FOLLOWUP_WRITEBACK_RULE = (findingId: string, dismissed: boolean): string =>
-  [
-    `请直接回答。如果讨论下来你认为这条 finding 该改,不必等我开口,就调用对应工具提出来 ——`,
-    `追问期间这些调用**不会**直接改动 finding,只会在对话里生成一张待我确认的卡片:`,
-    `- 内容/严重度写得不准 → update_finding(finding_id="${findingId}", 只传要改的字段)`,
-    dismissed
-      ? `- 它其实成立、不该被剔除 → restore_finding(finding_id="${findingId}", reason=...)`
-      : `- 整条不成立(误报 / 前提不存在 / 代码不可达)→ dismiss_finding(finding_id="${findingId}", reason=...),` +
-        `理由单独存,标题与正文原样保留 —— 不要用 update_finding 把剔除理由写进 body。`,
-    `没有要改的就什么也别调,正常回答即可。`,
-  ].join('\n');
-
-/** 把一条 discussion 的既往往来压成一段可注入的回顾;无历史返回空串。 */
-function recap(history: readonly Message[]): string {
-  if (history.length === 0) return '';
-  const lines = history
-    .slice(-FOLLOWUP_RECAP)
-    .map((m) => `- ${m.role === 'user' ? 'reviewer' : '你'}: ${m.text.trim()}`);
-  return `本讨论此前的往来(供你回忆,不必复述):\n${lines.join('\n')}\n\n`;
 }
 
 export interface StartReviewOptions {
@@ -583,11 +404,16 @@ export class ReviewSession {
     const collected: string[] = [];
     // 在途状态由它外发(排队 → 起跑 → 逐段出字 → 收尾)。与 collected 同理由挂在调用方:
     // 同一线程可以有多条追问,记在 session 上会被后一条顶掉。
-    const stream = new ReplyStream(discussionId, (event, payload) => this.emit(event, payload));
+    const stream = new ReplyStream(discussionId, {
+      started: (id) => this.emit('reply-started', { discussionId: id }),
+      delta: (id, turnId, chunk) => this.emit('reply-delta', { discussionId: id, turnId, text: chunk }),
+      ended: (id, turnId, outcome) => this.emit('reply-ended', { discussionId: id, turnId, outcome }),
+    });
     try {
+      const finding = discussion.kind === 'finding' ? this.store.getFindingByDiscussion(discussion.id) : null;
       const outcome = await this.runTurn(
         'followup',
-        this.buildFollowupPrompt(discussion, text, history),
+        buildFollowupPrompt(discussion, finding, text, history),
         { discussionId, collected },
         stream,
       );
@@ -888,42 +714,6 @@ export class ReviewSession {
     const updated = this.store.getFinding(dup.id);
     if (updated) this.emit('finding', updated);
     return true;
-  }
-
-  /**
-   * 把追问拼上锚点/finding 上下文,让 agent 知道在聊哪一处。
-   * 讨论历史一并重述:每轮复审都换新会话,且 agent 会 auto-compact ——
-   * 都不能指望会话自身还记得这条线程之前说过什么。
-   *
-   * finding 的**当前**字段也一并给出:它可能已被 reviewer 就地编辑、被剔除、或被上一条提案改过,
-   * agent 记着的还是自己首次上报的那份 —— 不重述就会拿过时的正文当依据继续讨论。
-   */
-  private buildFollowupPrompt(discussion: Discussion, text: string, history: Message[]): string {
-    const loc = discussion.file
-      ? `${discussion.file}:${discussion.line ?? ''}${discussion.lineEnd ? `-${discussion.lineEnd}` : ''}`
-      : '';
-    const prior = recap(history);
-    if (discussion.kind === 'finding') {
-      const finding = this.store.getFindingByDiscussion(discussion.id);
-      if (finding) {
-        return (
-          `关于 finding「${finding.title}」(${finding.file}:${finding.line}):\n` +
-          `${findingStateBlock(finding)}\n\n` +
-          prior +
-          `${text}\n\n` +
-          FOLLOWUP_WRITEBACK_RULE(finding.id, finding.triage === 'dismiss')
-        );
-      }
-    }
-    // 无锚点 = reviewer 在问整体(架构 / 取舍 / 某个跨文件的疑问),得说清范围是本次改动全体,
-    // 否则 agent 容易拿上一条讨论的锚点当上下文接着答。
-    const head = loc ? `关于 ${loc} 处的代码:\n` : '关于本次改动整体(未锚定到具体代码位置):\n';
-    const tail =
-      discussion.file && discussion.line != null
-        ? `\n\n如果讨论下来这确实是一个该记录的问题,调用 report_finding 提议记一条(锚点用 ${discussion.file}:${discussion.line});` +
-          `它同样只生成待我确认的卡片,不会直接落库。`
-        : '';
-    return `${head}${prior}${text}${tail}`;
   }
 
   /**

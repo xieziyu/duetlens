@@ -29,5 +29,6 @@
     "electron.vite.config.ts",
     "vite.renderer.config.ts",
     "vite.preview.config.ts"
-  ]
+  ],
+  "exclude": ["src/backend/agent/codex/generated"]
 }

@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -106,19 +107,49 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     root.setAttribute('data-theme', settings.dataTheme);
   }, [resolvedMode, settings.dataTheme]);
 
+  const pendingSave = useRef<UiSettings | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timer.current) {
+        clearTimeout(timer.current);
+        timer.current = null;
+      }
+      if (pendingSave.current) {
+        void window.duetlens.ui.saveSettings(pendingSave.current);
+        pendingSave.current = null;
+      }
+    };
+  }, []);
+
   const update = useCallback((patch: Partial<UiSettings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...patch };
+      pendingSave.current = next;
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => {
-        void window.duetlens.ui.saveSettings(next);
+        timer.current = null;
+        const toSave = pendingSave.current;
+        pendingSave.current = null;
+        if (toSave) void window.duetlens.ui.saveSettings(toSave);
       }, SAVE_DEBOUNCE_MS);
       return next;
     });
   }, []);
 
+  const value = useMemo<SettingsState>(
+    () => ({
+      settings,
+      update,
+      loaded,
+      editors: editors ?? NO_EDITORS,
+      editorsLoaded: editors !== null,
+    }),
+    [settings, update, loaded, editors],
+  );
+
   return (
-    <SettingsContext.Provider value={{ settings, update, loaded, editors: editors ?? NO_EDITORS, editorsLoaded: editors !== null }}>
+    <SettingsContext.Provider value={value}>
       {children}
     </SettingsContext.Provider>
   );

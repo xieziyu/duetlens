@@ -27,6 +27,14 @@ const FAR_THRESHOLD = 0.8;
  */
 const RESTATE_THRESHOLD = 0.8;
 
+interface TitleTokens {
+  norm: string;
+  grams: Set<string>;
+}
+
+const TOKEN_CACHE_MAX = 512;
+const tokenCache = new Map<string, TitleTokens>();
+
 /** 归一化标题:去掉大小写、空白与标点,只留字母数字与 CJK,让「表述微调」不影响比对。 */
 export function normalizeTitle(s: string): string {
   return s
@@ -42,20 +50,32 @@ function bigrams(s: string): Set<string> {
   return out;
 }
 
+function tokenizeTitle(s: string): TitleTokens {
+  let hit = tokenCache.get(s);
+  if (hit) return hit;
+  const norm = normalizeTitle(s);
+  hit = { norm, grams: bigrams(norm) };
+  if (tokenCache.size >= TOKEN_CACHE_MAX) tokenCache.clear();
+  tokenCache.set(s, hit);
+  return hit;
+}
+
+function similarityTokens(tx: TitleTokens, ty: TitleTokens): number {
+  if (!tx.norm || !ty.norm) return 0;
+  if (tx.norm === ty.norm) return 1;
+  // 遍历较小的集合减少查找次数
+  const [small, large] = tx.grams.size <= ty.grams.size ? [tx.grams, ty.grams] : [ty.grams, tx.grams];
+  let shared = 0;
+  for (const g of small) if (large.has(g)) shared++;
+  return (2 * shared) / (tx.grams.size + ty.grams.size);
+}
+
 /**
  * 标题相似度(Dice 系数,0–1)。用 bigram 而非分词:中英混排的 finding 标题没有可靠分词器,
  * bigram 对中文天然接近词粒度,对英文也够用。
  */
 export function titleSimilarity(a: string, b: string): number {
-  const x = normalizeTitle(a);
-  const y = normalizeTitle(b);
-  if (!x || !y) return 0;
-  if (x === y) return 1;
-  const bx = bigrams(x);
-  const by = bigrams(y);
-  let shared = 0;
-  for (const g of bx) if (by.has(g)) shared++;
-  return (2 * shared) / (bx.size + by.size);
+  return similarityTokens(tokenizeTitle(a), tokenizeTitle(b));
 }
 
 /** 单条比对:同文件 + (近行且标题够像 | 远行但标题几乎一致)。 */
@@ -82,9 +102,13 @@ export function isRestatedFinding(a: DedupeShape, b: DedupeShape): boolean {
 export function findDuplicate<T extends DedupeShape>(candidate: DedupeShape, existing: readonly T[]): T | null {
   let best: T | null = null;
   let bestSim = -1;
+  let candTokens: TitleTokens | null = null;
   for (const e of existing) {
-    if (!isSameFinding(candidate, e)) continue;
-    const sim = titleSimilarity(candidate.title, e.title);
+    if (candidate.file !== e.file) continue;
+    candTokens ??= tokenizeTitle(candidate.title);
+    const sim = similarityTokens(candTokens, tokenizeTitle(e.title));
+    const threshold = Math.abs(candidate.line - e.line) <= LINE_WINDOW ? NEAR_THRESHOLD : FAR_THRESHOLD;
+    if (sim < threshold) continue;
     if (sim > bestSim) {
       best = e;
       bestSim = sim;

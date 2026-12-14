@@ -153,13 +153,16 @@ export function useReviewStream(reviewId: string | null): ReviewStreamState {
   const [retrying, setRetrying] = useState<ReviewStreamState['retrying']>(null);
   // 已发起过历史拉取的 discussionId,避免重复 fetch(实时消息由事件流补充)
   const fetched = useRef<Set<string>>(new Set());
+  const activeReviewIdRef = useRef<string | null>(reviewId);
+  activeReviewIdRef.current = reviewId;
 
   const ensureMessages = useCallback(
     (discussionId: string) => {
       if (!reviewId || fetched.current.has(discussionId)) return;
       fetched.current.add(discussionId);
+      const targetReviewId = reviewId;
       void window.duetlens.review.messages(discussionId).then((list) => {
-        if (list.length === 0) return;
+        if (activeReviewIdRef.current !== targetReviewId || list.length === 0) return;
         setMessages((prev) => {
           const bucket = prev[discussionId] ?? [];
           const seen = new Set(bucket.map((m) => m.id));
@@ -223,17 +226,55 @@ export function useReviewStream(reviewId: string | null): ReviewStreamState {
         .catch(() => alive && setDiffReady(true));
     };
 
-    void window.duetlens.review.get(reviewId).then((r) => {
-      if (alive) {
-        setReview(r);
-        setStatus(r?.status ?? null);
-      }
+    // 合并首帧 6 路 IPC 拉取,单次提交状态(将初始挂载 6 次全树渲染收口为 1 次)
+    void Promise.all([
+      window.duetlens.review.get(reviewId),
+      window.duetlens.review.findings(reviewId),
+      window.duetlens.review.discussions(reviewId),
+      window.duetlens.review.proposals(reviewId),
+      window.duetlens.review.diff(reviewId).catch(() => null),
+      window.duetlens.review.rounds(reviewId),
+    ]).then(([rv, f, d, p, df, rd]) => {
+      if (!alive) return;
+      setReview(rv);
+      setStatus(rv?.status ?? null);
+      setFindings(f);
+      setDiscussions(d);
+      setProposals(p);
+      if (df) setDiff(df);
+      setDiffReady(true);
+      setRounds(rd);
     });
-    void window.duetlens.review.findings(reviewId).then((f) => alive && setFindings(f));
-    void window.duetlens.review.discussions(reviewId).then((d) => alive && setDiscussions(d));
-    void window.duetlens.review.proposals(reviewId).then((p) => alive && setProposals(p));
-    loadDiff();
-    void window.duetlens.review.rounds(reviewId).then((r) => alive && setRounds(r));
+
+    // 高频 reply-delta 按动画帧合流,避免每包增量打断 60fps 交互;起跑/收尾/清空前立刻冲刷保序
+    const pendingDeltas = new Map<string, { turnId: string; text: string }>();
+    let deltaRaf: number | null = null;
+    const flushDeltas = () => {
+      if (deltaRaf !== null) {
+        cancelAnimationFrame(deltaRaf);
+        deltaRaf = null;
+      }
+      if (pendingDeltas.size === 0) return;
+      const batch = [...pendingDeltas.entries()];
+      pendingDeltas.clear();
+      setStreams((prev) => {
+        let next = prev;
+        for (const [discussionId, { turnId, text }] of batch) {
+          const list = next[discussionId] ?? [];
+          const i = list.findIndex((x) => !x.interrupted);
+          if (i < 0) {
+            next = putStreams(next, discussionId, [...list, newStream(turnId, text)]);
+            continue;
+          }
+          const cur = list[i];
+          if (cur.turnId && cur.turnId !== turnId) continue;
+          const updated = list.slice();
+          updated[i] = { ...cur, turnId, text: cur.text + text };
+          next = putStreams(next, discussionId, updated);
+        }
+        return next;
+      });
+    };
 
     // switch + 兜底哨兵:ReviewEvent 新增一支而这里漏处理,编译期即报错(见 assertExhaustive)
     // 过滤交给事件总线:多 tab 各挂一份 onEvent 会在同一条 IPC 频道上堆到告警线(见 review-event-bus)
@@ -312,10 +353,12 @@ export function useReviewStream(reviewId: string | null): ReviewStreamState {
           const { discussionId } = e;
           setMessages((prev) => (prev[discussionId] ? { ...prev, [discussionId]: [] } : prev));
           // 定格的中断残文也一并清掉:它挂在这条线程上,清空讨论就该连它一起
+          pendingDeltas.delete(discussionId);
           setStreams((prev) => putStreams(prev, discussionId, []));
           return;
         }
         case 'reply-started': {
+          flushDeltas();
           const { discussionId } = e;
           activeReply.current = { discussionId };
           setStreams((prev) => {
@@ -332,21 +375,19 @@ export function useReviewStream(reviewId: string | null): ReviewStreamState {
           const { discussionId, turnId, text } = e;
           // 起跑事件可能落在本组件挂载之前(中途切走再切回来),据此把动作归属补回来
           activeReply.current = { discussionId };
-          setStreams((prev) => {
-            const list = prev[discussionId] ?? [];
-            const i = list.findIndex((x) => !x.interrupted);
-            // 起跑事件必然在前(runTurn 出队即报),漏了也别把正文丢掉
-            if (i < 0) return putStreams(prev, discussionId, [...list, newStream(turnId, text)]);
-            const cur = list[i];
-            // 空串 = id 还没到手,认下即可;后端只会把属于这一问的 delta 喂进来(见 isMine)
-            if (cur.turnId && cur.turnId !== turnId) return prev;
-            const next = list.slice();
-            next[i] = { ...cur, turnId, text: cur.text + text };
-            return putStreams(prev, discussionId, next);
-          });
+          const existing = pendingDeltas.get(discussionId);
+          if (existing && (!existing.turnId || existing.turnId === turnId)) {
+            existing.turnId = turnId || existing.turnId;
+            existing.text += text;
+          } else {
+            if (existing) flushDeltas();
+            pendingDeltas.set(discussionId, { turnId, text });
+          }
+          if (deltaRaf === null) deltaRaf = requestAnimationFrame(flushDeltas);
           return;
         }
         case 'reply-ended': {
+          flushDeltas();
           const { discussionId, turnId, outcome } = e;
           if (activeReply.current?.discussionId === discussionId) activeReply.current = null;
           setStreams((prev) => {
@@ -387,7 +428,7 @@ export function useReviewStream(reviewId: string | null): ReviewStreamState {
           // 收轮(成功或失败)也要清重试提示:那是"正在挣扎"的态,轮次已落定就不该再挂着
           if (r.status !== 'scanning') setRetrying(null);
           // 开新一轮会改 review.currentRound,重拉一次让轮次角标与后端一致
-          void window.duetlens.review.get(reviewId).then((rv) => rv && setReview(rv));
+          void window.duetlens.review.get(reviewId).then((rv) => alive && rv && setReview(rv));
           return;
         }
         case 'review':
@@ -413,8 +454,13 @@ export function useReviewStream(reviewId: string | null): ReviewStreamState {
 
     function applyAgentEvent(ev: AgentEvent): void {
       // token 是整条 thread 的账,不分轮次归属
-      if (ev.kind === 'token-usage')
-        setTokenUsage({ used: ev.used, cumulative: ev.cumulative, total: ev.total });
+      if (ev.kind === 'token-usage') {
+        setTokenUsage((prev) =>
+          prev && prev.used === ev.used && prev.cumulative === ev.cumulative && prev.total === ev.total
+            ? prev
+            : { used: ev.used, cumulative: ev.cumulative, total: ev.total },
+        );
+      }
       if (ev.kind === 'tool-call') setLastTool(`${ev.server}/${ev.tool} · ${ev.status}`);
       const now = Date.now();
       const live = activeReply.current;
@@ -448,6 +494,7 @@ export function useReviewStream(reviewId: string | null): ReviewStreamState {
 
     return () => {
       alive = false;
+      if (deltaRaf !== null) cancelAnimationFrame(deltaRaf);
       off();
     };
   }, [reviewId]);

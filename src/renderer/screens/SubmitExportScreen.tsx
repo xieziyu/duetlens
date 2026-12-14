@@ -1,12 +1,64 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { Finding } from '@shared/domain';
+import type { Finding, Review } from '@shared/domain';
 import type { DiffFile } from '@shared/diff';
-import { useReviewStream } from '../review/useReviewStream';
+import { subscribeReviewEvents } from '../review/review-event-bus';
 import { isRerunKey } from '../keys';
 import { ExportMarkdownScreen } from './export/ExportMarkdownScreen';
 import { SubmitGitHubScreen } from './submit/SubmitGitHubScreen';
 import { ScreenPlaceholder } from '../components/ScreenPlaceholder';
 import './SubmitExportScreen.css';
+
+/**
+ * 提交/导出屏专用的轻量数据源:只拉 review / findings / diff(3 路合并),
+ * 避免挂载完整 useReviewStream(6 路 IPC + 全量流事件订阅)与子屏重复拉取 diff。
+ */
+function useSubmitReviewData(reviewId: string | null) {
+  const [review, setReview] = useState<Review | null>(null);
+  const [findings, setFindings] = useState<Finding[]>([]);
+  const [snapshotDiff, setSnapshotDiff] = useState<DiffFile[] | undefined>(undefined);
+
+  useEffect(() => {
+    if (!reviewId) {
+      setReview(null);
+      setFindings([]);
+      setSnapshotDiff(undefined);
+      return;
+    }
+    let alive = true;
+    void Promise.all([
+      window.duetlens.review.get(reviewId),
+      window.duetlens.review.findings(reviewId),
+      window.duetlens.review.diff(reviewId).catch(() => []),
+    ]).then(([rv, fs, df]) => {
+      if (!alive) return;
+      setReview(rv);
+      setFindings(fs);
+      setSnapshotDiff(df);
+    });
+    const off = subscribeReviewEvents(reviewId, (e) => {
+      if (e.type === 'finding') {
+        const f = e.payload;
+        setFindings((prev) => {
+          const i = prev.findIndex((x) => x.id === f.id);
+          if (i < 0) return [...prev, f];
+          const next = prev.slice();
+          next[i] = f;
+          return next;
+        });
+      } else if (e.type === 'review') {
+        setReview(e.payload);
+      } else if (e.type === 'status') {
+        setReview((prev) => (prev ? { ...prev, status: e.payload } : prev));
+      }
+    });
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [reviewId]);
+
+  return { review, findings, snapshotDiff };
+}
 
 /**
  * review 的终点步骤:github-pr 有两个并列终点(提交到 GitHub / 导出 Markdown),顶栏分段切换;
@@ -22,13 +74,14 @@ export function SubmitExportScreen({
   /** 返回 diff 屏并就地弹出重跑面板;由 App 转成一次 rerunRequest */
   onRerun?: () => void;
 }) {
-  const { review, findings } = useReviewStream(reviewId);
+  const { review, findings, snapshotDiff } = useSubmitReviewData(reviewId);
   const [tab, setTab] = useState<'submit' | 'export'>('submit');
   // 提交在途:待提交集已在后端定稿,这期间任何改 triage 的入口都得冻住
   const [submitting, setSubmitting] = useState(false);
   // 提交屏据以判定锚点的那份 diff(可能已是现拉的最新);转给导出屏,好让两边给 suggestion
-  // 补的缩进出自同一行。undefined = 提交屏还没报 / 本 source 没有提交这一步,导出屏自己读快照。
+  // 补的缩进出自同一行。undefined 时沿用已拉好的 snapshotDiff,避免导出屏再发一次 IPC。
   const [submitDiff, setSubmitDiff] = useState<DiffFile[] | undefined>(undefined);
+  const effectiveDiff = submitDiff ?? snapshotDiff;
 
   // 提交成功与否:决定这一屏还有没有没发出去的东西(见 canRerun)
   const [submitted, setSubmitted] = useState(false);
@@ -122,7 +175,7 @@ export function SubmitExportScreen({
             onBack={onBack}
             onToggleKeep={onToggleKeep}
             tabs={tabs}
-            diff={submitDiff}
+            diff={effectiveDiff}
             onRerun={canRerun ? rerun : undefined}
           />
         </div>
@@ -136,6 +189,7 @@ export function SubmitExportScreen({
       findings={findings}
       onBack={onBack}
       onToggleKeep={onToggleKeep}
+      diff={snapshotDiff}
       onRerun={canRerun ? rerun : undefined}
     />
   );

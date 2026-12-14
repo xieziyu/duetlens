@@ -21,12 +21,18 @@ export class LocalGitSource implements Source {
 
   async prepare(): Promise<PreparedSource> {
     const repo = this.target.repoPath;
-    this.head =
-      this.target.ref?.trim() ||
-      (await run('git', ['-C', repo, 'rev-parse', '--abbrev-ref', 'HEAD'])).trim();
-    this.base = this.target.baseRef ?? (await detectBaseRef(repo));
-    const subject = (await run('git', ['-C', repo, 'log', '-1', '--format=%s', this.head])).trim();
-    const headSha = (await run('git', ['-C', repo, 'rev-parse', this.head])).trim();
+    const [head, base] = await Promise.all([
+      this.target.ref?.trim()
+        ? Promise.resolve(this.target.ref.trim())
+        : run('git', ['-C', repo, 'rev-parse', '--abbrev-ref', 'HEAD']).then((s) => s.trim()),
+      this.target.baseRef ? Promise.resolve(this.target.baseRef) : detectBaseRef(repo),
+    ]);
+    this.head = head;
+    this.base = base;
+    const meta = (await run('git', ['-C', repo, 'log', '-1', '--format=%H%n%s', this.head])).trimEnd();
+    const nl = meta.indexOf('\n');
+    const headSha = nl >= 0 ? meta.slice(0, nl).trim() : meta.trim();
+    const subject = nl >= 0 ? meta.slice(nl + 1).trim() : '';
     return { title: `${this.head} · ${subject}`, cwd: repo, headSha };
   }
 

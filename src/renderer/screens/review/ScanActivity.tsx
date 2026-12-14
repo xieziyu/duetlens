@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useIsActiveTab } from '../../review/TabVisibility';
 import { activityVerb, currentActivity, type Activity, type ActivityKind } from './scan-activity';
 
 /**
@@ -39,15 +40,16 @@ export function clock(ms: number): string {
   return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
 }
 
-/** 从某时刻起的已耗时;时刻一变就重算 —— 报的是「这一步跑了多久」,不是总时长。 */
+/** 从某时刻起的已耗时;后台隐藏 tab 暂停 500ms 轮询,切回前台时立即对齐。 */
 export function useElapsed(since: number | null): number {
-  const [elapsed, setElapsed] = useState(0);
+  const active = useIsActiveTab();
+  const [elapsed, setElapsed] = useState(() => (since == null ? 0 : Math.max(0, Date.now() - since)));
   useEffect(() => {
-    if (since == null) return;
+    if (since == null || !active) return;
     setElapsed(Date.now() - since);
     const id = window.setInterval(() => setElapsed(Date.now() - since), 500);
     return () => window.clearInterval(id);
-  }, [since]);
+  }, [since, active]);
   return elapsed;
 }
 

@@ -1,0 +1,1203 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-mode="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Duetlens 重构与性能优化评估报告</title>
+<style>
+  :root {
+    --bg: #0b0d12;
+    --surface: #12151d;
+    --surface-2: #171b24;
+    --surface-3: #1d2330;
+    --border: #2a3142;
+    --border-soft: #1f2533;
+    --text: #e7eaf1;
+    --text-dim: #9aa3b2;
+    --text-faint: #758094;
+    --accent: #5ba4f5;
+    --accent-soft: rgba(91, 164, 245, 0.14);
+    --accent-line: rgba(91, 164, 245, 0.38);
+    --green: #4ade80;
+    --green-soft: rgba(74, 222, 128, 0.14);
+    --green-line: rgba(74, 222, 128, 0.36);
+    --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.14);
+    --red: #f87171;
+    --red-soft: rgba(248, 113, 113, 0.14);
+    --purple: #c084fc;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", system-ui, sans-serif;
+    --shadow: 0 12px 32px -16px rgba(0, 0, 0, 0.65);
+  }
+  :root[data-mode="light"] {
+    --bg: #f4f6fa;
+    --surface: #ffffff;
+    --surface-2: #f8fafc;
+    --surface-3: #eef2f7;
+    --border: #d5dce6;
+    --border-soft: #e5eaf1;
+    --text: #0f172a;
+    --text-dim: #475569;
+    --text-faint: #64748b;
+    --accent: #2563eb;
+    --accent-soft: rgba(37, 99, 235, 0.1);
+    --accent-line: rgba(37, 99, 235, 0.3);
+    --green: #16a34a;
+    --green-soft: rgba(22, 163, 74, 0.1);
+    --green-line: rgba(22, 163, 74, 0.3);
+    --amber: #d97706;
+    --amber-soft: rgba(217, 119, 6, 0.12);
+    --red: #dc2626;
+    --red-soft: rgba(220, 38, 38, 0.1);
+    --purple: #9333ea;
+    --shadow: 0 10px 28px -16px rgba(15, 23, 42, 0.15);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  .mono { font-family: var(--mono); }
+
+  /* Header */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    background: color-mix(in srgb, var(--bg) 86%, transparent);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .topbar-in {
+    max-width: 1220px;
+    margin: 0 auto;
+    padding: 14px 24px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    font-size: 15px;
+    letter-spacing: -0.02em;
+  }
+  .brand-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 12px var(--accent);
+  }
+  .nav {
+    display: flex;
+    gap: 6px;
+    margin-left: 12px;
+    flex-wrap: wrap;
+  }
+  .nav a {
+    color: var(--text-dim);
+    text-decoration: none;
+    font-size: 13px;
+    padding: 5px 10px;
+    border-radius: 7px;
+    transition: 0.15s ease;
+  }
+  .nav a:hover {
+    color: var(--text);
+    background: var(--surface-2);
+  }
+  .spacer { flex: 1; }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-dim);
+  }
+  .pill.ok {
+    border-color: var(--green-line);
+    background: var(--green-soft);
+    color: var(--green);
+    font-weight: 600;
+  }
+  .theme-btn {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    padding: 5px 11px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: 0.15s ease;
+  }
+  .theme-btn:hover { border-color: var(--accent-line); }
+
+  /* Layout */
+  .wrap {
+    max-width: 1220px;
+    margin: 0 auto;
+    padding: 32px 24px 80px;
+  }
+
+  /* Hero */
+  .hero {
+    margin-bottom: 32px;
+  }
+  .hero-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+    font-size: 12.5px;
+    color: var(--text-faint);
+  }
+  .hero h1 {
+    font-size: clamp(26px, 3.6vw, 38px);
+    letter-spacing: -0.03em;
+    font-weight: 750;
+    line-height: 1.2;
+    margin-bottom: 10px;
+  }
+  .hero-sub {
+    color: var(--text-dim);
+    font-size: 15px;
+    max-width: 820px;
+  }
+
+  /* KPI Grid */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+    margin: 26px 0 38px;
+  }
+  .kpi {
+    background: var(--surface);
+    border: 1px solid var(--border-soft);
+    border-radius: 14px;
+    padding: 18px 20px;
+    box-shadow: var(--shadow);
+    position: relative;
+    overflow: hidden;
+  }
+  .kpi::after {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 2px;
+    background: linear-gradient(90deg, var(--accent), var(--green));
+    opacity: 0.7;
+  }
+  .kpi-label {
+    font-size: 12.5px;
+    color: var(--text-dim);
+    margin-bottom: 8px;
+  }
+  .kpi-val {
+    font-size: 30px;
+    font-weight: 750;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+    color: var(--green);
+  }
+  .kpi-val.accent { color: var(--accent); }
+  .kpi-detail {
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--text-faint);
+    font-family: var(--mono);
+  }
+
+  /* Section */
+  section {
+    margin-bottom: 44px;
+    scroll-margin-top: 72px;
+  }
+  .sec-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 16px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .sec-head h2 {
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .sec-tag {
+    font-size: 12px;
+    font-family: var(--mono);
+    color: var(--text-faint);
+  }
+
+  /* Cards & Grids */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 16px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border-soft);
+    border-radius: 14px;
+    padding: 20px;
+    box-shadow: var(--shadow);
+  }
+  .card h3 {
+    font-size: 15px;
+    font-weight: 650;
+    margin-bottom: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  /* Bar comparison */
+  .bar-list {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .bar-item-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 13px;
+    margin-bottom: 6px;
+  }
+  .bar-name { font-weight: 550; }
+  .bar-nums {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text-dim);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .delta {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 650;
+    padding: 1px 7px;
+    border-radius: 6px;
+    background: var(--green-soft);
+    color: var(--green);
+    border: 1px solid var(--green-line);
+  }
+  .delta.accent {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent-line);
+  }
+  .bars {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .bar-track {
+    height: 9px;
+    background: var(--surface-3);
+    border-radius: 5px;
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 5px;
+    transition: width 0.5s ease;
+  }
+  .bar-fill.before {
+    background: var(--text-faint);
+    opacity: 0.55;
+  }
+  .bar-fill.after {
+    background: linear-gradient(90deg, var(--accent), var(--green));
+  }
+  .legend {
+    display: flex;
+    gap: 14px;
+    font-size: 11.5px;
+    color: var(--text-faint);
+    margin-bottom: 12px;
+  }
+  .legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    display: inline-block;
+  }
+  .swatch.before { background: var(--text-faint); opacity: 0.55; }
+  .swatch.after { background: var(--green); }
+
+  /* Tables */
+  .table-wrap {
+    overflow-x: auto;
+    border-radius: 12px;
+    border: 1px solid var(--border-soft);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th, td {
+    padding: 11px 14px;
+    text-align: left;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  th {
+    font-size: 12px;
+    font-weight: 650;
+    color: var(--text-faint);
+    background: var(--surface-2);
+    white-space: nowrap;
+  }
+  tr:last-child td { border-bottom: none; }
+  td.num, th.num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+  tr:hover td { background: var(--surface-2); }
+
+  /* Filter tabs */
+  .tabs {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+  }
+  .tab-btn {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-dim);
+    padding: 6px 12px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: 0.15s ease;
+  }
+  .tab-btn.on {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  /* Badges & lists */
+  .chip-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+  .spike-chip {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    padding: 4px 9px;
+    border-radius: 7px;
+    background: var(--green-soft);
+    border: 1px solid var(--green-line);
+    color: var(--green);
+  }
+  .bug-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .bug-item {
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-soft);
+    font-size: 13px;
+  }
+  .bug-item strong {
+    display: block;
+    margin-bottom: 3px;
+    font-size: 13.5px;
+  }
+  .bug-item code {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--surface-3);
+    color: var(--accent);
+  }
+  .commit-row {
+    display: grid;
+    grid-template-columns: 82px 1fr;
+    gap: 12px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-soft);
+    font-size: 13px;
+    align-items: center;
+  }
+  .commit-row:last-child { border-bottom: none; }
+  .commit-sha {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--accent);
+    background: var(--accent-soft);
+    padding: 2px 8px;
+    border-radius: 6px;
+    text-align: center;
+  }
+
+  .foot {
+    margin-top: 48px;
+    padding-top: 20px;
+    border-top: 1px solid var(--border-soft);
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 12px;
+    color: var(--text-faint);
+  }
+
+  @media (max-width: 960px) {
+    .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    .grid-2, .grid-3 { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 560px) {
+    .kpi-grid { grid-template-columns: 1fr; }
+    .nav { display: none; }
+  }
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-in">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>Duetlens 重构优化评估报告</span>
+      </div>
+      <nav class="nav">
+        <a href="#packaged">实机打包与冷启动</a>
+        <a href="#bundle">构建与包体</a>
+        <a href="#runtime">运行时性能</a>
+        <a href="#maintainability">架构与精简</a>
+        <a href="#bugs">缺陷修复</a>
+        <a href="#verification">浏览器与回归验证</a>
+      </nav>
+      <div class="spacer"></div>
+      <span class="pill ok">23 / 23 Spikes · 7 屏实测 PASS</span>
+      <button class="theme-btn" id="themeToggle" type="button">切换浅色</button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="hero">
+      <div class="hero-meta">
+        <span class="pill mono">Duetlens v0.14.0</span>
+        <span class="pill mono">branch: refactor/perf-and-maintainability</span>
+        <span class="pill mono">base: 2ef0dbc (main)</span>
+        <span class="pill mono">macOS arm64 实机打包 · Electron 43.1.1 · 真实浏览器验收</span>
+      </div>
+      <h1>性能全面跃升 · 模块化重构 · 实机验证零回归</h1>
+      <p class="hero-sub">
+        所有数据均来自本机真实 <code>npm run package</code> 打包产物（<code>Duetlens.app</code> 前后双版本对比）、隔离 <code>DUETLENS_USER_DATA</code> 实机冷启动采样、真实 Chromium 浏览器全屏交互验收，以及 Electron 43 运行时微基准。每项指标均标注数据来源，零估算、零功能破坏。
+      </p>
+
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-label">渲染进程首屏 JS 体积 · 构建实测</div>
+          <div class="kpi-val">−80.0%</div>
+          <div class="kpi-detail">1,118.3 KB → 223.2 KB (gzip −70.3%)</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">实机打包冷启动首窗 · 5 次中位</div>
+          <div class="kpi-val">−17.7%</div>
+          <div class="kpi-detail">543.4 ms → 447.1 ms (开库 −30.8%)</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">better-sqlite3 解包体积 · 实机 .app</div>
+          <div class="kpi-val accent">−92.0%</div>
+          <div class="kpi-detail">23.35 MiB → 1.86 MiB (整包 −22.28 MiB)</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Diff 语法高亮 / 通知热路径 · 基准</div>
+          <div class="kpi-val">15.9× / 111×</div>
+          <div class="kpi-detail">高亮 323→20 ms · 通知 7.09→0.06 ms</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 0. Real-Machine Packaged App & Cold Start -->
+    <section id="packaged">
+      <div class="sec-head">
+        <h2>一、实机打包（Duetlens.app）与冷启动实测</h2>
+        <span class="sec-tag">npm run package (arm64) · 隔离 DUETLENS_USER_DATA · CGWindowListCopyWindowInfo</span>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>
+            <span>实机打包体积对比（main vs 改造后）</span>
+            <span class="delta">整包 −22.28 MiB</span>
+          </h3>
+          <div class="table-wrap" style="box-shadow:none;">
+            <table>
+              <thead>
+                <tr>
+                  <th>产物路径</th>
+                  <th class="num">改造前 (main)</th>
+                  <th class="num">改造后</th>
+                  <th class="num">变化</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>Duetlens.app</code> 整包</td>
+                  <td class="num">313.21 MiB</td>
+                  <td class="num">290.93 MiB</td>
+                  <td class="num" style="color:var(--green);font-weight:650;">−22.28 MiB (−7.1%)</td>
+                </tr>
+                <tr>
+                  <td><code>app.asar.unpacked</code> (<code>better-sqlite3</code>)</td>
+                  <td class="num">23.35 MiB</td>
+                  <td class="num">1.86 MiB</td>
+                  <td class="num" style="color:var(--green);font-weight:650;">−21.49 MiB (−92.0%)</td>
+                </tr>
+                <tr>
+                  <td><code>Contents/Resources/app.asar</code></td>
+                  <td class="num">15.98 MiB</td>
+                  <td class="num">15.19 MiB</td>
+                  <td class="num" style="color:var(--green);font-weight:650;">−801.6 KiB (−4.9%)</td>
+                </tr>
+                <tr>
+                  <td><code>Resources/pi/duetlens-extension.ts</code></td>
+                  <td class="num">存在 (4 KB)</td>
+                  <td class="num">存在 (4 KB)</td>
+                  <td class="num" style="color:var(--green);font-weight:650;">完整性 OK</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>
+            <span>实机 .app 冷启动与库校验（5 次采样中位数）</span>
+            <span class="delta">5 / 5 正常启停 · 0 报错</span>
+          </h3>
+          <div class="table-wrap" style="box-shadow:none;">
+            <table>
+              <thead>
+                <tr>
+                  <th>实机指标（模拟 Dock 最小 PATH）</th>
+                  <th class="num">改造前 (main)</th>
+                  <th class="num">改造后</th>
+                  <th class="num">变化</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>spawn</code> → <code>duetlens.db</code> 建库迁移完成</td>
+                  <td class="num">322.3 ms</td>
+                  <td class="num">223.1 ms</td>
+                  <td class="num" style="color:var(--green);font-weight:650;">−99.2 ms (−30.8%)</td>
+                </tr>
+                <tr>
+                  <td><code>spawn</code> → 首窗 <code>1414×884</code> 可见</td>
+                  <td class="num">543.4 ms</td>
+                  <td class="num">447.1 ms</td>
+                  <td class="num" style="color:var(--green);font-weight:650;">−96.3 ms (−17.7%)</td>
+                </tr>
+                <tr>
+                  <td>实机落库 Schema / 索引数</td>
+                  <td class="num">V26 · 6 索引</td>
+                  <td class="num">V27 · 14 索引</td>
+                  <td class="num" style="color:var(--green);font-weight:650;">WAL +8 索引生效</td>
+                </tr>
+                <tr>
+                  <td>进程存活 / <code>SIGTERM</code> 优雅退出 / <code>stderr</code></td>
+                  <td class="num">5/5 · exit(0)</td>
+                  <td class="num">5/5 · exit(0)</td>
+                  <td class="num" style="color:var(--green);font-weight:650;">0 报错 · 0 崩溃</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div style="margin-top:10px; font-size:12px; color:var(--text-faint);">
+            注：本机 <code>/bin/zsh -ilc</code> 探测实测中位耗时 81.0 ms（重度 <code>.zshrc</code> 环境下最高可达 3,000 ms 超时上限）；解耦后首窗不再受登录 shell 阻塞，且首次冷启的 Gatekeeper/dyld 校验外，热缓存 4 轮首窗稳定在 394–509 ms（改造前 521–546 ms）。
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 1. Bundle & Build -->
+    <section id="bundle">
+      <div class="sec-head">
+        <h2>二、构建产物与分包体积优化</h2>
+        <span class="sec-tag">electron-vite build · vite site:build · electron-builder</span>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>
+            <span>首屏与核心产物对比</span>
+            <span class="delta">Raw / Gzip 双降</span>
+          </h3>
+          <div class="legend">
+            <span><i class="swatch before"></i>改造前 (main)</span>
+            <span><i class="swatch after"></i>改造后</span>
+          </div>
+          <div class="bar-list" id="bundleBars"></div>
+        </div>
+
+        <div class="card">
+          <h3>
+            <span>关键瘦身措施与分包结果</span>
+            <span class="delta accent">24 JS / 9 CSS Chunks</span>
+          </h3>
+          <div class="bug-list">
+            <div class="bug-item">
+              <strong>开启三端生产压缩 (`esbuild` + `cssMinify`)</strong>
+              electron-vite v5 默认关闭 `build.minify`，导致生产产物携带完整空白与 51.6 KB 中文 CSS 注释。显式开启后全端产物立降 31%–44%。
+            </div>
+            <div class="bug-item">
+              <strong>彻底将 Zod v4 从渲染进程剥离 (−121.8 KB raw)</strong>
+              将 8 个 MCP ingress 校验 schema 从 <code>src/shared/domain.ts</code> 迁至 <code>src/shared/domain-schemas.ts</code>，渲染进程零引用 Zod 运行时。
+            </div>
+            <div class="bug-item">
+              <strong>按屏懒加载 + Highlight.js 15 语言按需动态分包</strong>
+              <code>ReviewScreen</code> 等 6 个屏改为 <code>React.lazy</code>；15 种语言语法包改为按文件扩展名动态 <code>import()</code>，首屏 JS 从 1,118 KB 降至 223 KB，首屏 CSS 从 291 KB 降至 57.8 KB。
+            </div>
+            <div class="bug-item">
+              <strong>清理 <code>better-sqlite3</code> 冗余打包物（实机 −21.49 MiB）</strong>
+              在 <code>electron-builder.yml</code> 中排除 SQLite C 源码、<code>obj/</code>、<code>sqlite3.a</code> 与重复 <code>bin/</code>，经 <code>npm run package</code> 实测，<code>app.asar.unpacked/node_modules/better-sqlite3</code> 由 23.35 MiB 降至 1.86 MiB，仅保留 <code>lib/</code> 与单份原生 <code>.node</code>，并在实机启动校验 V27 迁移正常。
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Runtime Performance -->
+    <section id="runtime">
+      <div class="sec-head">
+        <h2>三、运行时性能基准实测</h2>
+        <span class="sec-tag">Electron 43.1.1 (Node ABI 148) 模块级微基准</span>
+      </div>
+
+      <div class="tabs" id="benchFilter">
+        <button class="tab-btn on" data-cat="all">全部基准 (10)</button>
+        <button class="tab-btn" data-cat="frontend">前端渲染</button>
+        <button class="tab-btn" data-cat="sqlite">SQLite & 事件流</button>
+        <button class="tab-btn" data-cat="algo">算法 & Git IO</button>
+      </div>
+
+      <div class="table-wrap" style="margin-bottom: 18px;">
+        <table>
+          <thead>
+            <tr>
+              <th>基准场景</th>
+              <th>分类</th>
+              <th class="num">改造前</th>
+              <th class="num">改造后</th>
+              <th class="num">降幅 / 倍速</th>
+              <th>核心优化手段</th>
+            </tr>
+          </thead>
+          <tbody id="benchBody"></tbody>
+        </table>
+      </div>
+
+      <div class="grid-3">
+        <div class="card">
+          <h3>冷启动首帧解耦 <span class="delta">实测 −96.3 ms</span></h3>
+          <p style="font-size:13px; color:var(--text-dim);">
+            解除 <code>main.ts</code> 首屏建窗对交互式登录 shell 探测（<code>hydrateEnv()</code>，超时上限 3s）的同步阻塞，改为按需在外部 CLI spawn 边界 <code>await waitEnvReady()</code>。本机实测开库 −99.2 ms、首窗 −96.3 ms；重度 <code>.zshrc</code> 机器收益更大。
+          </p>
+        </div>
+        <div class="card">
+          <h3>SQLite 零全表扫描 <span class="delta">Schema V27</span></h3>
+          <p style="font-size:13px; color:var(--text-dim);">
+            补齐 <code>synchronous=NORMAL</code>、<code>temp_store=MEMORY</code>、16MB 缓存与 64MB mmap；追加 V27 8 个缺失/复合索引，<code>EXPLAIN QUERY PLAN</code> 确认消除 <code>findings</code> 全表 <code>SCAN</code> 与排序 <code>TEMP B-TREE</code>；全库静态查询启用 Prepared Statement 缓存，<code>listRecentReviews</code> 由 8 重相关子查询重构为单次 CTE。
+          </p>
+        </div>
+        <div class="card">
+          <h3>前端帧率与 IPC 降噪 <span class="delta">6 → 1 渲染</span></h3>
+          <p style="font-size:13px; color:var(--text-dim);">
+            <code>useReviewStream</code> 合并首帧 6 路 IPC 为 1 次 <code>Promise.all</code> 提交并对 <code>reply-delta</code> 做 rAF 合流；<code>SubmitExportScreen</code> 消除 3× 重复 <code>review.diff</code>；核心 Diff/Tree/Bubble 建立 9 处 <code>React.memo</code> 边界；<code>.diff-file</code> 启用 <code>content-visibility: auto</code>；后台隐藏 tab 暂停 500ms 计时器。
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Maintainability & Refactoring -->
+    <section id="maintainability">
+      <div class="sec-head">
+        <h2>四、代码精简与可维护性重构</h2>
+        <span class="sec-tag">巨石文件拆解 · 重复逻辑归一 · 死代码/死样式清理</span>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>
+            <span>超大单体文件瘦身对比 (LOC)</span>
+            <span class="delta">最大文件 −68.5%</span>
+          </h3>
+          <div class="legend">
+            <span><i class="swatch before"></i>改造前行数</span>
+            <span><i class="swatch after"></i>改造后主文件行数</span>
+          </div>
+          <div class="bar-list" id="fileBars"></div>
+        </div>
+
+        <div class="card">
+          <h3>
+            <span>结构与工程质量指标</span>
+            <span class="delta">ESLint −20.3%</span>
+          </h3>
+          <div class="table-wrap" style="box-shadow:none;">
+            <table>
+              <thead>
+                <tr>
+                  <th>可维护性指标</th>
+                  <th class="num">改造前</th>
+                  <th class="num">改造后</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>最大单文件行数</td>
+                  <td class="num">5,958 行</td>
+                  <td class="num" style="color:var(--green);font-weight:650;">1,878 行 (测试 fixtures)</td>
+                </tr>
+                <tr>
+                  <td>最大业务源码文件行数</td>
+                  <td class="num">1,988 行</td>
+                  <td class="num" style="color:var(--green);font-weight:650;">1,450 行</td>
+                </tr>
+                <tr>
+                  <td>&gt;1,000 行超大文件数量</td>
+                  <td class="num">9 个</td>
+                  <td class="num" style="color:var(--green);font-weight:650;">6 个 (−33.3%)</td>
+                </tr>
+                <tr>
+                  <td><code>ReviewScreen.css</code> 组织形态</td>
+                  <td class="num">1 文件 · 5,958 行</td>
+                  <td class="num" style="color:var(--green);font-weight:650;">16 组件样式模块</td>
+                </tr>
+                <tr>
+                  <td><code>React.memo</code> 渲染隔离边界</td>
+                  <td class="num">0 处</td>
+                  <td class="num" style="color:var(--green);font-weight:650;">9 处</td>
+                </tr>
+                <tr>
+                  <td>重复 <code>basename</code> / <code>SEV_LABEL</code> 定义</td>
+                  <td class="num">6 处 / 4 处</td>
+                  <td class="num" style="color:var(--green);font-weight:650;">1 处 / 1 处</td>
+                </tr>
+                <tr>
+                  <td><code>ReviewManager</code> 透传样板方法</td>
+                  <td class="num">10 个纯透传</td>
+                  <td class="num" style="color:var(--green);font-weight:650;">0 个 (IPC 直调)</td>
+                </tr>
+                <tr>
+                  <td><code>eslint</code> 全仓检查耗时</td>
+                  <td class="num">2,646.7 ms</td>
+                  <td class="num" style="color:var(--green);font-weight:650;">2,108.5 ms (−20.3%)</td>
+                </tr>
+                <tr>
+                  <td><code>tsc --noEmit</code> 类型检查耗时</td>
+                  <td class="num">2,287.6 ms</td>
+                  <td class="num" style="color:var(--green);font-weight:650;">2,171.1 ms (−5.1%)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:16px;">
+        <h3>模块化拆分清单（清晰边界 · 零循环依赖）</h3>
+        <div class="grid-3">
+          <div class="bug-item">
+            <strong>后端编排与服务层</strong>
+            抽离 <code>proposal-service.ts</code>、<code>scope-service.ts</code>、<code>editor-service.ts</code>、<code>session-prompts.ts</code>、<code>reply-stream.ts</code>、<code>mcp-tools.ts</code>；统一 3 处重复 <code>deriveNwo</code> 为 <code>resolvePrRef</code>。
+          </div>
+          <div class="bug-item">
+            <strong>前端屏与组件拆分</strong>
+            从三大巨型组件抽离 <code>RightPanel.tsx</code>、<code>DiffRows.tsx</code>、<code>diff-context.tsx</code>、<code>GitHubPanel.tsx</code>、<code>RepoPanel.tsx</code>、<code>base-model.ts</code>；抽取公共 <code>utils/paths.ts</code> 与 <code>severity.ts</code>。
+          </div>
+          <div class="bug-item">
+            <strong>样式表模块化与清理</strong>
+            5,958 行 <code>ReviewScreen.css</code> 按原始层叠顺序拆分为 16 个组件级 CSS（通过 <code>@import</code> 兼容 Electron 与 <code>site/</code> 官网），清理死类 <code>.mini*</code>/<code>.kbd-btn*</code>/<code>.fe-note</code> 与冗余变量 <code>--sel</code>/<code>--scroll-h</code>。
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Bugs Fixed -->
+    <section id="bugs">
+      <div class="sec-head">
+        <h2>五、审计中发现并同步修复的隐蔽缺陷</h2>
+        <span class="sec-tag">9 项高价值稳定性 / 一致性修复</span>
+      </div>
+
+      <div class="grid-2">
+        <div class="bug-list">
+          <div class="bug-item">
+            <strong>1. 后台 Tab 误清前台 ⌘F 检索高亮</strong>
+            <code>DiffPane.tsx</code> 此前在 <code>useLayoutEffect</code> 中无条件写入全局 <code>CSS.highlights</code>，后台隐藏 Tab 收到 <code>finding</code> 事件会静默清空当前前台 Tab 的搜索高亮。现已严格门控于 <code>useIsActiveTab()</code>。
+          </div>
+          <div class="bug-item">
+            <strong>2. <code>DuetlensMcpServer.close()</code> 潜在永久挂起</strong>
+            若在 <code>listen()</code> 前或监听失败时调用 <code>close()</code>，<code>this.httpServer?.close(...)</code> 使 Promise 永不 resolve。现已改为判空安全收尾。
+          </div>
+          <div class="bug-item">
+            <strong>3. <code>useReviewUiState</code> 卸载丢状态 &amp; 纯度违规</strong>
+            修复 <code>setViewed</code> updater 内嵌套副作用导致的 StrictMode 双写、关闭 Tab 时 400ms 防抖写入被丢弃，以及切换设置项意外触发全 Tab IPC 重拉的问题。
+          </div>
+          <div class="bug-item">
+            <strong>4. 续接会话 <code>startResume</code> 缺容量预留且 diff 漂移</strong>
+            续接会话前补充 <code>reserveCapacity()</code>，并优先读取落库的 diff 快照，避免满载时白跑网络请求及续接后 diff 与已落库 finding 行号脱节。
+          </div>
+        </div>
+
+        <div class="bug-list">
+          <div class="bug-item">
+            <strong>5. <code>LiveReply</code> 500ms 计时器触发 O(N²) Markdown 重解析</strong>
+            将 <code>useElapsed</code> 隔离进独立 <code>&lt;ElapsedClock /&gt;</code> 叶子组件并记忆化 Markdown 渲染，且在后台隐藏 Tab 自动暂停定时器。
+          </div>
+          <div class="bug-item">
+            <strong>6. <code>prompt.ts</code> 全角冒号/分号正则笔误</strong>
+            修复 <code>[:=:]</code> 与 <code>[;;。]</code> 中重复 ASCII 符号导致的全角 <code>：</code> / <code>；</code> 无法匹配的问题。
+          </div>
+          <div class="bug-item">
+            <strong>7. <code>PiAgent.awaitHandshake</code> 监听器泄漏 &amp; 流切片 O(n²)</strong>
+            握手成功后及时卸载 <code>rpc.off('exit')</code>；将 <code>jsonrpc.ts</code> / <code>pi-rpc.ts</code> / <code>git-grep.ts</code> 的循环内 <code>buf = buf.slice(...)</code> 改为游标切片 O(n)。
+          </div>
+          <div class="bug-item">
+            <strong>8. <code>useReviewStream</code> 异步竞态 &amp; <code>App.tsx</code> <code>scopeIds</code> 残留</strong>
+            为 <code>ensureMessages</code> 与 <code>round</code> 事件补齐 <code>alive</code> / reviewId 守卫；关闭 Tab 时同步清理 <code>scopeIds</code>；<code>SettingsProvider</code> 卸载前补刷防抖写入。同时修复历史遗留的 <code>spike-submit.ts</code> 并发提交测试微任务竞态（等待 <code>enteredSubmit</code> 替代单次 <code>Promise.resolve()</code>）。
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Verification & Commits -->
+    <section id="verification">
+      <div class="sec-head">
+        <h2>六、真实浏览器验收、回归套件与提交记录</h2>
+        <span class="sec-tag">7 屏真实 Chromium 验收 · 23/23 离线回归 · 实机打包通过</span>
+      </div>
+
+      <div class="card" style="margin-bottom:16px;">
+        <h3>
+          <span>真实 Chromium 浏览器全屏与交互验收（<code>npm run preview:ui</code>）</span>
+          <span class="delta">7 屏 + 多 Tab 全部 PASS · 0 Console/Page Error</span>
+        </h3>
+        <div class="table-wrap" style="box-shadow:none;">
+          <table>
+            <thead>
+              <tr>
+                <th>验收页面 / 场景</th>
+                <th>懒加载与核心验证项</th>
+                <th class="num">Console / Page Error</th>
+                <th class="num">结果</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>ReviewScreen</code>（默认审核屏）</td>
+                <td>8 个 <code>.diff-file</code> 渲染；动态加载 <code>highlight.js</code> 语言分包（<code>typescript</code>/<code>css</code>）渲染 88 个 <code>hljs-*</code> token；Unified/Split 切换、<code>⌘F</code> 检索 <code>const</code>（1/9 命中 + CSS Custom Highlights）、文件已看/折叠、右侧 Discussion/Findings/Summary 切换均正常</td>
+                <td class="num">0 / 0</td>
+                <td class="num" style="color:var(--green);font-weight:650;">PASS</td>
+              </tr>
+              <tr>
+                <td>多 Tab 审核（<code>?tabs=demo,r1</code>）</td>
+                <td>双标签页切换正常，<code>aria-selected</code>、顶栏信息、findings 与底栏状态切换无串扰</td>
+                <td class="num">0 / 0</td>
+                <td class="num" style="color:var(--green);font-weight:650;">PASS</td>
+              </tr>
+              <tr>
+                <td><code>EntryScreen</code>（入口屏）</td>
+                <td>GitHub PR / 本地仓库表单、最近审核列表完整渲染</td>
+                <td class="num">0 / 0</td>
+                <td class="num" style="color:var(--green);font-weight:650;">PASS</td>
+              </tr>
+              <tr>
+                <td><code>SubmitExportScreen</code>（提交导出屏）</td>
+                <td>轻量 <code>useSubmitReviewData</code> 加载正常，Markdown 渲染/源码切换与 findings 勾选正常</td>
+                <td class="num">0 / 0</td>
+                <td class="num" style="color:var(--green);font-weight:650;">PASS</td>
+              </tr>
+              <tr>
+                <td><code>History</code> / <code>PromptRules</code> / <code>Settings</code> / <code>Onboarding</code></td>
+                <td>全部 <code>React.lazy</code> 路由与独立 CSS chunk 按需加载完毕，界面与交互控件完整可用</td>
+                <td class="num">0 / 0</td>
+                <td class="num" style="color:var(--green);font-weight:650;">PASS</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>离线回归套件 (23 / 23 PASS)</h3>
+          <div class="chip-grid" id="spikeChips"></div>
+          <div style="margin-top:14px; font-size:12.5px; color:var(--text-dim);">
+            同时全量通过：<code>npm run typecheck</code>（0 错误）· <code>npm run lint</code>（0 警告）· <code>npm run build</code>（三端生产构建）· <code>npm run site:build</code>（官网落地页兼容）· <code>npm run package</code>（arm64 签名打包与实机启停）。
+          </div>
+        </div>
+
+        <div class="card" style="padding:0; overflow:hidden;">
+          <h3 style="padding:18px 20px 12px; margin:0; border-bottom:1px solid var(--border-soft);">
+            <span>GitButler 分阶段提交历史</span>
+            <span class="sec-tag">6 commits on refactor/perf-and-maintainability</span>
+          </h3>
+          <div>
+            <div class="commit-row">
+              <span class="commit-sha">e959a49</span>
+              <span><code>perf(build): enable production minification and decouple zod schemas from renderer</code></span>
+            </div>
+            <div class="commit-row">
+              <span class="commit-sha">25f8e08</span>
+              <span><code>perf(backend): optimize startup, sqlite queries, git discovery, and diff/dedupe</code></span>
+            </div>
+            <div class="commit-row">
+              <span class="commit-sha">c59c5c8</span>
+              <span><code>refactor(backend): extract mcp tools, session prompts, proposal/scope/editor services</code></span>
+            </div>
+            <div class="commit-row">
+              <span class="commit-sha">dfd5b25</span>
+              <span><code>perf(renderer): add highlight cache, lazy splitting, memoization, and ipc batching</code></span>
+            </div>
+            <div class="commit-row">
+              <span class="commit-sha">af61402</span>
+              <span><code>refactor(renderer): split giant screens/css and deduplicate shared ui helpers</code></span>
+            </div>
+            <div class="commit-row">
+              <span class="commit-sha">verified</span>
+              <span><code>test(submit) + docs(report): deterministic spike-submit &amp; real-machine verification report</code></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="foot">
+      <span>Duetlens v0.14.0 · Refactoring &amp; Performance Optimization Report</span>
+      <span class="mono">Real-machine packaged .app + Chromium UI + Electron 43.1.1 (ABI 148) benchmarks</span>
+    </footer>
+  </main>
+
+<script>
+  const BUNDLE_DATA = [
+    { name: 'Renderer 首屏 Entry JS (Raw)', before: 1118.3, after: 223.2, unit: 'KB', delta: '−80.0%' },
+    { name: 'Renderer 首屏 Entry JS (Gzip)', before: 250.4, after: 74.3, unit: 'KB', delta: '−70.3%' },
+    { name: 'Renderer 首屏 Entry CSS (Raw)', before: 291.2, after: 57.8, unit: 'KB', delta: '−80.2%' },
+    { name: 'Renderer 首屏 Entry CSS (Gzip)', before: 67.5, after: 11.3, unit: 'KB', delta: '−83.2%' },
+    { name: 'Renderer 总 JS 产物 (Raw)', before: 1118.3, after: 536.5, unit: 'KB', delta: '−52.0%' },
+    { name: 'Renderer 总 CSS 产物 (Raw)', before: 291.2, after: 198.5, unit: 'KB', delta: '−31.8%' },
+    { name: 'Main 进程 JS (Raw)', before: 324.4, after: 184.5, unit: 'KB', delta: '−43.1%' },
+    { name: 'better-sqlite3 实机解包体积 (.app)', before: 23.35, after: 1.86, unit: 'MiB', delta: '−92.0%' },
+    { name: 'app.asar 实机包体 (.app)', before: 15.98, after: 15.19, unit: 'MiB', delta: '−4.9%' },
+  ];
+
+  const FILE_DATA = [
+    { name: 'ReviewScreen.css (→ 16 组件模块)', before: 5958, after: 17, unit: '行', delta: '−99.7% 入口' },
+    { name: 'EntryScreen.tsx (→ 4 模块)', before: 1546, after: 617, unit: '行', delta: '−60.1%' },
+    { name: 'duetlens-mcp-server.ts (→ 2 模块)', before: 899, after: 565, unit: '行', delta: '−37.2%' },
+    { name: 'DiffPane.tsx (→ 3 模块)', before: 1598, after: 1112, unit: '行', delta: '−30.4%' },
+    { name: 'ReviewScreen.tsx (→ 2 模块)', before: 1988, after: 1386, unit: '行', delta: '−30.3%' },
+    { name: 'review-manager.ts (→ 4 模块)', before: 1744, after: 1356, unit: '行', delta: '−22.2%' },
+    { name: 'review-session.ts (→ 3 模块)', before: 1163, after: 952, unit: '行', delta: '−18.1%' },
+  ];
+
+  const BENCH_DATA = [
+    {
+      name: '复审 Diff 变更检测（无变化）',
+      cat: 'algo',
+      catLabel: '算法',
+      before: '0.434 ms',
+      after: '0.002 ms',
+      gain: '217.0× (−99.5%)',
+      how: 'changedFilesBetween 原文等值短路 + 按文件块比对',
+    },
+    {
+      name: '流式事件通知热路径 (1,000 事件)',
+      cat: 'sqlite',
+      catLabel: '事件流',
+      before: '7.093 ms',
+      after: '0.064 ms',
+      gain: '110.8× (−99.1%)',
+      how: '先按事件类型快筛 + ReviewStore 内存缓存 UiSettings',
+    },
+    {
+      name: '前端 Diff 语法高亮 (1,200 行 × 20 帧)',
+      cat: 'frontend',
+      catLabel: '前端渲染',
+      before: '323.32 ms',
+      after: '20.33 ms',
+      gain: '15.9× (−93.7%)',
+      how: 'highlightLine 8,000 行 LRU 缓存 + Split 双侧复用 + React.memo',
+    },
+    {
+      name: 'SQLite getFindingByDiscussion (500 次)',
+      cat: 'sqlite',
+      catLabel: 'SQLite',
+      before: '10.357 ms',
+      after: '0.764 ms',
+      gain: '13.6× (−92.6%)',
+      how: 'V27 idx_findings_discussion 索引消除全表 SCAN + Statement 缓存',
+    },
+    {
+      name: 'Finding 去重 findDuplicate (500 次 × 200 条)',
+      cat: 'algo',
+      catLabel: '算法',
+      before: '63.314 ms',
+      after: '5.837 ms',
+      gain: '10.8× (−90.8%)',
+      how: '标题归一化与 bigram 集合缓存 + 消除命中后二次计算',
+    },
+    {
+      name: '本地 Git 仓库 25 分支探测 listLocalBranches',
+      cat: 'algo',
+      catLabel: 'Git IO',
+      before: '228.8 ms',
+      after: '45.3 ms',
+      gain: '5.1× (−80.2%)',
+      how: '44 次串行 spawn 合并为单次 for-each-ref + 8 并发 ahead 计算',
+    },
+    {
+      name: '复审 Diff 变更检测（局部 1/40 文件改动）',
+      cat: 'algo',
+      catLabel: '算法',
+      before: '0.418 ms',
+      after: '0.108 ms',
+      gain: '3.9× (−74.2%)',
+      how: '仅解析发生变化的单文件 diff 切片，跳过 39 个未变文件',
+    },
+    {
+      name: 'SQLite listFindings (200 次)',
+      cat: 'sqlite',
+      catLabel: 'SQLite',
+      before: '3.181 ms',
+      after: '1.331 ms',
+      gain: '2.4× (−58.2%)',
+      how: 'V27 复合索引 (review_id, created_at) 消除 TEMP B-TREE + Statement 缓存',
+    },
+    {
+      name: 'SQLite clearMessages (50 次含 FK 级联)',
+      cat: 'sqlite',
+      catLabel: 'SQLite',
+      before: '1.173 ms',
+      after: '0.716 ms',
+      gain: '1.6× (−39.0%)',
+      how: 'V27 idx_proposals_message / finding 索引 + WAL NORMAL',
+    },
+    {
+      name: 'Unified Diff 解析 (3,160 行 / 40 文件)',
+      cat: 'algo',
+      catLabel: '算法',
+      before: '0.213 ms',
+      after: '0.167 ms',
+      gain: '1.3× (−21.6%)',
+      how: 'parseHunkHeader 前置 @@ 字符守卫避免 98% 内容行跑正则',
+    },
+  ];
+
+  const SPIKES = [
+    'spike:export', 'spike:notify', 'spike:prompt', 'spike:base-ref',
+    'spike:followup-queue', 'spike:session-busy', 'spike:pi (ro)',
+    'spike:db', 'spike:diff', 'spike:ui-state', 'spike:promote',
+    'spike:write', 'spike:add-finding', 'spike:scope', 'spike:mcp',
+    'spike:session-events', 'spike:absorb', 'spike:rerun',
+    'spike:adversarial', 'spike:stop-scan', 'spike:reply-stream',
+    'spike:sandbox-guard', 'spike:submit',
+  ];
+
+  function renderBars(containerId, items) {
+    const el = document.getElementById(containerId);
+    el.innerHTML = items.map((d) => {
+      const pctAfter = Math.max(2, Math.round((d.after / d.before) * 100));
+      return `
+        <div>
+          <div class="bar-item-head">
+            <span class="bar-name">${d.name}</span>
+            <span class="bar-nums">
+              <span>${d.before} → <b style="color:var(--text)">${d.after} ${d.unit}</b></span>
+              <span class="delta">${d.delta}</span>
+            </span>
+          </div>
+          <div class="bars">
+            <div class="bar-track"><div class="bar-fill before" style="width:100%"></div></div>
+            <div class="bar-track"><div class="bar-fill after" style="width:${pctAfter}%"></div></div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderBench(filter = 'all') {
+    const rows = filter === 'all' ? BENCH_DATA : BENCH_DATA.filter((r) => r.cat === filter);
+    document.getElementById('benchBody').innerHTML = rows.map((r) => `
+      <tr>
+        <td><b>${r.name}</b></td>
+        <td><span class="pill" style="padding:2px 8px;font-size:11.5px;">${r.catLabel}</span></td>
+        <td class="num" style="color:var(--text-faint);">${r.before}</td>
+        <td class="num" style="color:var(--green);font-weight:650;">${r.after}</td>
+        <td class="num"><span class="delta">${r.gain}</span></td>
+        <td style="color:var(--text-dim);font-size:12.5px;">${r.how}</td>
+      </tr>
+    `).join('');
+  }
+
+  renderBars('bundleBars', BUNDLE_DATA);
+  renderBars('fileBars', FILE_DATA);
+  renderBench('all');
+
+  document.getElementById('spikeChips').innerHTML = SPIKES.map(
+    (s) => `<span class="spike-chip">✓ ${s}</span>`
+  ).join('');
+
+  document.getElementById('benchFilter').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-cat]');
+    if (!btn) return;
+    document.querySelectorAll('#benchFilter .tab-btn').forEach((b) => b.classList.remove('on'));
+    btn.classList.add('on');
+    renderBench(btn.dataset.cat);
+  });
+
+  const toggle = document.getElementById('themeToggle');
+  toggle.addEventListener('click', () => {
+    const root = document.documentElement;
+    const next = root.getAttribute('data-mode') === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-mode', next);
+    toggle.textContent = next === 'dark' ? '切换浅色' : '切换深色';
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,357 @@
+/* ---------- 左:文件树 ---------- */
+.tree {
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+/* 标题行与检索框同属常驻头:列表滚动时过滤框不能跟着跑出视口 */
+.tree-top {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  z-index: 2;
+}
+.tree .head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px 8px;
+}
+.tree .head h3 {
+  font-family: var(--mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+  font-weight: 600;
+}
+.tree .head .count {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-faint);
+}
+/* 过滤框与视图切换同行:标题行在「128 改动 · 103 已看」这种宽计数下已经没有余量塞控件 */
+.tree .ffind-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  margin: 0 10px 6px;
+}
+.tree .ffind {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+}
+.tree .tvsw {
+  display: inline-flex;
+  align-items: stretch;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--bg);
+}
+.tree .tvsw button {
+  flex: none;
+  width: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+.tree .tvsw button + button {
+  border-left: 1px solid var(--border-soft);
+}
+.tree .tvsw button:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+.tree .tvsw button.on {
+  color: var(--agent);
+  background: var(--agent-soft);
+}
+.tree .tvsw svg {
+  width: 13px;
+  height: 13px;
+}
+.tree .ffind:focus-within {
+  border-color: var(--agent-line);
+  box-shadow: 0 0 0 3px var(--agent-soft);
+}
+.tree .ffind > svg {
+  width: 12px;
+  height: 12px;
+  color: var(--text-faint);
+  flex: none;
+}
+.tree .ffind input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.tree .ffind input::placeholder {
+  font-family: var(--sans);
+  color: var(--text-faint);
+}
+.tree .ffind .fx {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.tree .ffind .fx:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+/* 过滤态把未命中的字符压暗:12px 上单靠 --code-hl 那层底色读不出命中在哪,靠对比才跳得出来 */
+.tree.filtering .file:not(.viewed) .name,
+.tree.filtering .dir .dir-path {
+  color: var(--text-dim);
+}
+.tree mark {
+  background: var(--code-hl);
+  color: var(--text);
+  font-weight: 600;
+  border-radius: 2px;
+}
+/* 已看行整条压暗,高亮不该把它拉回前景 */
+.file.viewed .name mark {
+  color: var(--text-faint);
+}
+.tree-empty {
+  padding: 16px 14px;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+.tree .group {
+  padding: 4px 8px;
+}
+.tree .dir {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 500;
+}
+.tree .dir svg {
+  opacity: 0.6;
+  flex: none;
+}
+.tree .dir .dir-path {
+  font-family: var(--mono);
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- 目录树视图 ---------- */
+.tree.tv-tree {
+  --tind: 12px; /* 每级缩进 */
+}
+/* 目录行是 button(键盘可达):抹掉 UA 的边框/底色/字体/居中,其余仍走 .tree .dir */
+.tree.tv-tree .dir {
+  position: relative;
+  gap: 4px;
+  padding-left: calc(4px + var(--d, 0) * var(--tind));
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+}
+.tree.tv-tree .dir:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+.tree.tv-tree .dir:focus-visible {
+  outline: 0;
+  box-shadow: 0 0 0 2px var(--agent-soft);
+  border-color: var(--agent-line);
+}
+/* 过滤态由 expandAll 强行摊开,折叠开关此时无意义:置灰不可点,别让人以为点了没反应 */
+.tree.tv-tree .dir:disabled {
+  cursor: default;
+}
+.tree.tv-tree .dir:disabled .caret {
+  opacity: 0.35;
+}
+.tree.tv-tree .dir .caret {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--text-faint);
+  transition: transform 0.12s ease;
+}
+.tree.tv-tree .dir.open .caret {
+  transform: rotate(90deg);
+}
+.tree.tv-tree .file {
+  padding-left: calc(8px + var(--d, 0) * var(--tind));
+}
+/* 收起时才补的子树汇总 */
+.tree .dir .dsum {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+/* 整棵子树都已看:与 .file.viewed 同一档表达,别再另发明一种 */
+.tree .dir.all-viewed .dir-path {
+  color: var(--text-faint);
+  text-decoration: line-through;
+  text-decoration-color: var(--border-soft);
+}
+/* 缩进导引线画在 ::after 上,不能用 background-image ——
+   `.file:hover { background: … }` 是简写,会把 image 一起清掉,hover 时导引线闪断。 */
+.tree.tv-tree .file::after,
+.tree.tv-tree .dir::after {
+  content: '';
+  position: absolute;
+  left: 10px; /* = caret 中心:4px 内缩 + 12px 图标的一半 */
+  top: 0;
+  bottom: 0;
+  width: calc(var(--d, 0) * var(--tind));
+  background-image: repeating-linear-gradient(
+    to right,
+    var(--border-soft) 0 1px,
+    transparent 1px var(--tind)
+  );
+  pointer-events: none;
+}
+.file {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  position: relative;
+}
+.file:hover {
+  background: var(--surface-2);
+}
+.file .file-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.file .file-more {
+  width: 16px;
+  height: 18px;
+  opacity: 0;
+}
+.file:hover .file-more,
+.file:focus-within .file-more,
+.file .file-more[aria-expanded='true'] {
+  opacity: 1;
+}
+.file.active {
+  background: var(--surface-3);
+}
+.file.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--agent);
+}
+.file .tag {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  width: 15px;
+  text-align: center;
+  flex: none;
+  color: var(--text-faint);
+}
+.file .tag.st-added {
+  color: var(--add);
+}
+.file .tag.st-deleted {
+  color: var(--del);
+}
+.file .tag.st-renamed {
+  color: var(--human);
+}
+.file .name {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.file.active .name {
+  font-weight: 600;
+}
+.file .stat {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  display: flex;
+  gap: 5px;
+}
+.file .stat.dim {
+  color: var(--text-faint);
+}
+.file .stat .a {
+  color: var(--add);
+}
+.file .stat .d {
+  color: var(--del);
+}
+/* 收起的目录行借同一枚徽标报子树内的 finding 数 */
+.file .badge,
+.tree .dir .badge {
+  font-family: var(--mono);
+  font-size: 10px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.file .badge.f,
+.tree .dir .badge.f {
+  background: var(--del-bg);
+  color: var(--sev-high);
+  border: 1px solid var(--del-gutter);
+}

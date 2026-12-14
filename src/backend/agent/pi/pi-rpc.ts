@@ -94,10 +94,12 @@ export class PiRpc extends EventEmitter {
 
   private onData(chunk: string): void {
     this.buf += chunk;
+    let start = 0;
     let nl: number;
-    while ((nl = this.buf.indexOf('\n')) >= 0) {
-      const line = this.buf.slice(0, nl).replace(/\r$/, '');
-      this.buf = this.buf.slice(nl + 1);
+    while ((nl = this.buf.indexOf('\n', start)) >= 0) {
+      const raw = this.buf.slice(start, nl);
+      start = nl + 1;
+      const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
       if (!line.trim()) continue;
       let msg: PiMessage;
       try {
@@ -115,6 +117,7 @@ export class PiRpc extends EventEmitter {
         this.emit('event', msg);
       }
     }
+    if (start > 0) this.buf = this.buf.slice(start);
   }
 
   private onExit(code: number | null, spawnError?: string): void {

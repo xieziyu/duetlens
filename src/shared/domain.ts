@@ -1,9 +1,8 @@
 /**
  * Duetlens 领域模型:一次 review = 一个 codex thread + 一组 discussion(finding 是特殊 discussion)。
  * 见 docs/design/data-model.md、findings-submit.md。
- * zod schema 用于 MCP ingress 校验(report_finding/update_finding);存储实体用 interface。
+ * MCP ingress 用的 zod schema 位于 `./domain-schemas.ts`，避免把 zod 运行时拖进 renderer bundle。
  */
-import { z } from 'zod';
 import type { AgentErrorKind } from './agent-events';
 import type { EditorId } from './editor';
 
@@ -186,40 +185,31 @@ export const INTENSITY_HINTS: Record<ReviewIntensity, string> = {
   adversarial: 'agent 以证伪立场构造反例,扫描后再自检一轮 · 更准,但 token 约翻倍、明显更慢',
 };
 
-// ---- MCP ingress schema(agent 经工具回传的字段;triage/submission 由用户侧决定,不在此)----
-export const reportFindingSchema = z.object({
-  severity: z.enum(SEVERITIES),
-  category: z.string().min(1).optional(),
-  title: z.string().min(1),
-  body: z.string().default(''),
-  file: z.string().min(1),
-  line: z.number().int().nonnegative(),
-  suggestion: z.string().optional(),
-});
-export type ReportFindingInput = z.infer<typeof reportFindingSchema>;
+// ---- MCP ingress 类型(对应的 zod 校验 schema 在 ./domain-schemas.ts)----
+export interface ReportFindingInput {
+  severity: Severity;
+  category?: string;
+  title: string;
+  body: string;
+  file: string;
+  line: number;
+  suggestion?: string;
+}
 
-/**
- * judge_finding 的 ingress。note 必填且不可空白 —— 判据是裁决的**全部**内容,
- * 一条没有依据的 refuted 与没裁决没有区别,却会在界面上显得像有人查过。
- */
-export const judgeFindingSchema = z.object({
-  findingId: z.string().min(1),
-  verdict: z.enum(FINDING_VERDICTS),
-  note: z.string().trim().min(1),
-});
-export type JudgeFindingInput = z.infer<typeof judgeFindingSchema>;
+export interface JudgeFindingInput {
+  findingId: string;
+  verdict: FindingVerdict;
+  note: string;
+}
 
-/** update_finding:对话打磨后回写,按 findingId 部分更新可编辑字段 */
-export const updateFindingSchema = z.object({
-  findingId: z.string().min(1),
-  severity: z.enum(SEVERITIES).optional(),
-  // 同 suggestion:null 是「清空」,缺省才是「不改」—— 合成 undefined 就再也清不掉了
-  category: z.string().min(1).nullable().optional(),
-  title: z.string().min(1).optional(),
-  body: z.string().optional(),
-  suggestion: z.string().nullable().optional(),
-});
-export type UpdateFindingInput = z.infer<typeof updateFindingSchema>;
+export interface UpdateFindingInput {
+  findingId: string;
+  severity?: Severity;
+  category?: string | null;
+  title?: string;
+  body?: string;
+  suggestion?: string | null;
+}
 
 /**
  * note 不可省的表态:`still_present` 的说明会原样取代首轮正文发给作者(见 {@link findingNarrative}),
@@ -227,68 +217,31 @@ export type UpdateFindingInput = z.infer<typeof updateFindingSchema>;
  */
 export const RESOLUTIONS_REQUIRING_NOTE: readonly FindingResolution[] = ['still_present', 'wont_fix'];
 
-/** dismiss_finding:讨论中 agent 认为该条不成立,给出剔除理由。正文一律不动。 */
-export const dismissFindingSchema = z.object({
-  findingId: z.string().min(1),
-  reason: z.string().min(1),
-});
-export type DismissFindingInput = z.infer<typeof dismissFindingSchema>;
-
-/** restore_finding:讨论中 agent 论证已剔除的那条其实成立,给出恢复原因。 */
-export const restoreFindingSchema = z.object({
-  findingId: z.string().min(1),
-  reason: z.string().min(1),
-});
-export type RestoreFindingInput = z.infer<typeof restoreFindingSchema>;
-
-/** resolve_finding:复审轮次里对上一轮 finding 表态「已修复 / 仍存在」 */
-export const resolveFindingSchema = z
-  .object({
-    findingId: z.string().min(1),
-    status: z.enum(FINDING_RESOLUTIONS),
-    note: z.string().optional(),
-  })
-  .superRefine((v, ctx) => {
-    if (RESOLUTIONS_REQUIRING_NOTE.includes(v.status) && !v.note?.trim()) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['note'],
-        message: `status=${v.status} 必须给出 note`,
-      });
-    }
-  });
-export type ResolveFindingInput = z.infer<typeof resolveFindingSchema>;
-
-/**
- * 一条「值得人工重点看」的文件线索;path 相对仓库根,与 diff 的文件路径同一套,点击即跳。
- * 先 trim 再校验非空:纯空白能过 `min(1)`,而落库前又会被 trim 掉 ——
- * 那样一次全空白的上报会以「成功」之姿把已有总结覆盖成空(同 resolve_finding 的 note)。
- */
-export const summaryFileSchema = z.object({
-  path: z.string().trim().min(1),
-  note: z.string().trim().min(1),
-});
-export type SummaryFile = z.infer<typeof summaryFileSchema>;
-
-/** 同一文件只保留最先给出的那条(agent 按重要性排序),使 path 成为可作 React key 的唯一键。 */
-function dedupeByPath(files: readonly SummaryFile[]): SummaryFile[] {
-  const byPath = new Map<string, SummaryFile>();
-  for (const f of files) if (!byPath.has(f.path)) byPath.set(f.path, f);
-  return [...byPath.values()];
+export interface DismissFindingInput {
+  findingId: string;
+  reason: string;
 }
 
-/**
- * write_summary:审核收尾时 agent 回写总结正文 + 重点关注文件。
- * files 整份取代旧值(每轮重写而非追加),缺省即清空 —— 上一轮的重点不该挂在新一轮的结论上。
- * 一个文件一条:重复路径在此收敛,下游(Summary 列表、提交正文)才不必各自防重。
- */
-export const writeSummarySchema = z
-  .object({
-    body: z.string().trim().min(1),
-    files: z.array(summaryFileSchema).default([]),
-  })
-  .transform((v) => ({ ...v, files: dedupeByPath(v.files) }));
-export type WriteSummaryInput = z.infer<typeof writeSummarySchema>;
+export interface RestoreFindingInput {
+  findingId: string;
+  reason: string;
+}
+
+export interface ResolveFindingInput {
+  findingId: string;
+  status: FindingResolution;
+  note?: string;
+}
+
+export interface SummaryFile {
+  path: string;
+  note: string;
+}
+
+export interface WriteSummaryInput {
+  body: string;
+  files: SummaryFile[];
+}
 
 /** 重点关注文件的条数上限;超出的截断。够覆盖一次改动的要害,又不至于退化成第二份文件列表。 */
 export const SUMMARY_FILES_LIMIT = 8;

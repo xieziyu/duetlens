@@ -1,13 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { CompletionNotice } from '@shared/ipc';
 import { anyAgentReady } from '@shared/environment';
 import { EntryScreen } from './screens/EntryScreen';
-import { ReviewScreen } from './screens/ReviewScreen';
-import { SubmitExportScreen } from './screens/SubmitExportScreen';
-import { PromptRulesScreen } from './screens/PromptRulesScreen';
-import { OnboardingScreen } from './screens/OnboardingScreen';
-import { HistoryScreen } from './screens/HistoryScreen';
-import { SettingsScreen } from './screens/SettingsScreen';
 import { Wordmark } from './components/Wordmark';
 import { LogoMark } from './components/LogoMark';
 import { AppRail, type RailScreen } from './components/AppRail';
@@ -30,6 +24,20 @@ import { tabStepKey } from './keys';
 import { stepTab } from './review/tabs';
 import { useUpdateStatus } from './update/useUpdateStatus';
 import './App.css';
+
+// 按屏代码分割:冷启动落在入口屏时不解析 ReviewScreen(+highlight.js) 及低频设置/历史/规则屏
+const ReviewScreen = lazy(() => import('./screens/ReviewScreen').then((m) => ({ default: m.ReviewScreen })));
+const SubmitExportScreen = lazy(() =>
+  import('./screens/SubmitExportScreen').then((m) => ({ default: m.SubmitExportScreen })),
+);
+const PromptRulesScreen = lazy(() =>
+  import('./screens/PromptRulesScreen').then((m) => ({ default: m.PromptRulesScreen })),
+);
+const OnboardingScreen = lazy(() =>
+  import('./screens/OnboardingScreen').then((m) => ({ default: m.OnboardingScreen })),
+);
+const HistoryScreen = lazy(() => import('./screens/HistoryScreen').then((m) => ({ default: m.HistoryScreen })));
+const SettingsScreen = lazy(() => import('./screens/SettingsScreen').then((m) => ({ default: m.SettingsScreen })));
 
 // 屏路由。除 onboarding(全屏引导)外都套同一外壳:整幅顶栏 + 左侧 rail;
 // review 屏用 display:contents 把自己的顶栏/主体/状态栏直接放进外壳网格。
@@ -283,6 +291,7 @@ export function App({
     if (next.tabs.length === 0) setScreen('entry');
     setEverActive((prev) => prev.filter((x) => x !== id));
     setUnsaved((prev) => (id in prev ? Object.fromEntries(Object.entries(prev).filter(([k]) => k !== id)) : prev));
+    setScopeIds((prev) => (id in prev ? Object.fromEntries(Object.entries(prev).filter(([k]) => k !== id)) : prev));
     // 在跑的时候关掉最容易被读成「我把它停了」,给一句话说清,并留一步回头路
     if (meta[id]?.status === 'scanning')
       setNotice({
@@ -346,7 +355,11 @@ export function App({
 
   // 首启引导独占整窗(自带顶栏与交通灯留白),不套外壳
   if (screen === 'onboarding') {
-    return <OnboardingScreen onEnter={() => setScreen('entry')} onSkip={() => setScreen('entry')} />;
+    return (
+      <Suspense fallback={null}>
+        <OnboardingScreen onEnter={() => setScreen('entry')} onSkip={() => setScreen('entry')} />
+      </Suspense>
+    );
   }
 
   const onRail = (s: RailScreen) => {
@@ -394,63 +407,69 @@ export function App({
 
       {/* 已开的 tab 全部挂着,只有活跃那枚可见(见 TabVisibility)。key 仍是 reviewId ——
           一枚 tab 的 reviewId 不会变,重挂只发生在关掉它的时候。 */}
-      {tabState.tabs
-        .filter((t) => everActive.includes(t.reviewId))
-        .map((t) => (
-          <TabVisibilityProvider
-            key={t.reviewId}
-            active={showReview && t.reviewId === tabState.activeId}
-          >
-            <ReviewScreen
-              reviewId={t.reviewId}
-              onOpenSubmit={() => setTabState((prev) => setTabView(prev, t.reviewId, 'submit'))}
-              focusRequest={focusDiscussion?.reviewId === t.reviewId ? { id: focusDiscussion.id } : null}
-              onFocusHandled={() => setFocusDiscussion(null)}
-              rerunRequest={rerunRequest?.reviewId === scopeOf(t.reviewId) ? rerunRequest : null}
-              onRerunHandled={() => setRerunRequest(null)}
-              scopeRequest={scopeRequest?.reviewId === t.reviewId ? scopeRequest : null}
-              onScopeHandled={() => setScopeRequest(null)}
-              onOpenReview={openReview}
-              onUnsavedChange={(has) =>
-                setUnsaved((prev) => (!!prev[t.reviewId] === has ? prev : { ...prev, [t.reviewId]: has }))
-              }
-              onScopeChange={(scopeReviewId) =>
-                setScopeIds((prev) =>
-                  prev[t.reviewId] === scopeReviewId ? prev : { ...prev, [t.reviewId]: scopeReviewId },
-                )
-              }
-            />
-          </TabVisibilityProvider>
-        ))}
+      <Suspense fallback={null}>
+        {tabState.tabs
+          .filter((t) => everActive.includes(t.reviewId))
+          .map((t) => (
+            <TabVisibilityProvider
+              key={t.reviewId}
+              active={showReview && t.reviewId === tabState.activeId}
+            >
+              <ReviewScreen
+                reviewId={t.reviewId}
+                onOpenSubmit={() => setTabState((prev) => setTabView(prev, t.reviewId, 'submit'))}
+                focusRequest={focusDiscussion?.reviewId === t.reviewId ? { id: focusDiscussion.id } : null}
+                onFocusHandled={() => setFocusDiscussion(null)}
+                rerunRequest={rerunRequest?.reviewId === scopeOf(t.reviewId) ? rerunRequest : null}
+                onRerunHandled={() => setRerunRequest(null)}
+                scopeRequest={scopeRequest?.reviewId === t.reviewId ? scopeRequest : null}
+                onScopeHandled={() => setScopeRequest(null)}
+                onOpenReview={openReview}
+                onUnsavedChange={(has) =>
+                  setUnsaved((prev) => (!!prev[t.reviewId] === has ? prev : { ...prev, [t.reviewId]: has }))
+                }
+                onScopeChange={(scopeReviewId) =>
+                  setScopeIds((prev) =>
+                    prev[t.reviewId] === scopeReviewId ? prev : { ...prev, [t.reviewId]: scopeReviewId },
+                  )
+                }
+              />
+            </TabVisibilityProvider>
+          ))}
+      </Suspense>
 
       {screen !== 'review' && (
         <main className="screen-host">
-          {screen === 'entry' && <EntryScreen onOpenReview={openReview} />}
-          {screen === 'prompt' && (
-            <PromptRulesScreen reviewId={activeReviewId} onBack={() => setScreen('entry')} />
-          )}
-          {screen === 'history' && <HistoryScreen onOpen={openReview} />}
-          {screen === 'settings' && (
-            <SettingsScreen
-              onOpenPrompt={() => setScreen('prompt')}
-              focusSection={settingsFocus?.section ?? null}
-              onFocusHandled={() => setSettingsFocus(null)}
-            />
-          )}
+          <Suspense fallback={null}>
+            {screen === 'entry' && <EntryScreen onOpenReview={openReview} />}
+            {screen === 'prompt' && (
+              <PromptRulesScreen reviewId={activeReviewId} onBack={() => setScreen('entry')} />
+            )}
+            {screen === 'history' && <HistoryScreen onOpen={openReview} />}
+            {screen === 'settings' && (
+              <SettingsScreen
+                onOpenPrompt={() => setScreen('prompt')}
+                focusSection={settingsFocus?.section ?? null}
+                onFocusHandled={() => setSettingsFocus(null)}
+              />
+            )}
+          </Suspense>
         </main>
       )}
 
       {/* 提交/导出:活跃 tab 的子视图,tab 条仍在上方,回退即回到这条 review 的 diff */}
       {screen === 'review' && tab?.view === 'submit' && (
         <main className="screen-host">
-          <SubmitExportScreen
-            reviewId={scopeOf(tab.reviewId)}
-            onBack={() => setTabState((prev) => setTabView(prev, tab.reviewId, 'review'))}
-            onRerun={() => {
-              setRerunRequest({ reviewId: scopeOf(tab.reviewId) });
-              setTabState((prev) => setTabView(prev, tab.reviewId, 'review'));
-            }}
-          />
+          <Suspense fallback={null}>
+            <SubmitExportScreen
+              reviewId={scopeOf(tab.reviewId)}
+              onBack={() => setTabState((prev) => setTabView(prev, tab.reviewId, 'review'))}
+              onRerun={() => {
+                setRerunRequest({ reviewId: scopeOf(tab.reviewId) });
+                setTabState((prev) => setTabView(prev, tab.reviewId, 'review'));
+              }}
+            />
+          </Suspense>
         </main>
       )}
 

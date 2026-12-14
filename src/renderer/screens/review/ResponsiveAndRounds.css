@@ -1,0 +1,332 @@
+/* ---------- 窄窗口退化(桌面窗口可被拉窄:三栏 → 收窄侧栏 → 收起文件树)---------- */
+/* 中窄:侧栏按持久化宽度上限收窄给中间 diff 让位;状态栏减噪。断点已计入 rail 的 52px */
+@media (max-width: 1180px) {
+  .rev-main {
+    --left-cap: 208px;
+    --right-cap: 340px;
+  }
+  .rev-statusbar .sb-tool {
+    display: none;
+  }
+}
+/* 窄:收起文件树(diff 已按文件全量堆叠,树仅作跳转),留 diff + 右栏两栏 */
+@media (max-width: 940px) {
+  .rev-main {
+    --left-cap: 0px;
+    --right-cap: 300px;
+    --left-rz: 0px; /* 文件树收起后它那条 resizer 也不占位 */
+  }
+  .rev-main > .tree {
+    overflow: hidden;
+    border-right: 0;
+  }
+  .rev-main > :nth-child(2) {
+    pointer-events: none; /* tree|diff 间的 resizer 收起后不接管指针 */
+  }
+  /* 顶栏 / 状态栏减噪:标题与次要运行态收起,保留来源 chip、CTA 与状态 */
+  .rev-topbar .title,
+  .rev-statusbar .sb-agent .sb-effort,
+  .rev-statusbar .sb-sep {
+    display: none;
+  }
+  /* diff 列头只留视图切换 */
+  .diff-bar .db-stat {
+    display: none;
+  }
+  .rev-statusbar .sb-item {
+    padding: 0 7px;
+  }
+}
+
+/* ---- 多轮复审:重跑入口 / 轮次标记 / 已修复折叠区 / 剔除理由 ---- */
+
+.rev-topbar .rerun-cta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  margin-right: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    border-color 0.16s ease;
+}
+.rev-topbar .rerun-cta:hover:not(:disabled) {
+  background: var(--agent-soft);
+  border-color: var(--agent-line);
+  color: var(--agent-2);
+}
+.rev-topbar .rerun-cta:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.rev-statusbar .sb-round {
+  color: var(--agent-2);
+}
+
+/* 轮次标记:紧凑到能与 sev chip 并排,不抢标题的视觉权重 */
+.round-tag {
+  flex: none;
+  font-size: 10px;
+  line-height: 1.6;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+/* 轮次是第四条语义轴,之前拿红/蓝表达,于是「仍存在」≡ HIGH chip、「本轮新增」≡ LOW chip。
+   现在整轴退出色相竞争:标签文字本身就说清了状态,差别交给字重。
+   唯独「已修复」留绿 —— 绿在 severity 轴上没人用,且"这条结了"值得一个正向信号。 */
+.round-tag.new {
+  color: var(--text-dim);
+  border-color: var(--border);
+  background: var(--surface-2);
+}
+.round-tag.still {
+  color: var(--text);
+  font-weight: 600;
+  border-color: var(--border);
+  background: var(--surface-2);
+}
+.round-tag.fixed {
+  color: var(--add);
+  border-color: color-mix(in srgb, var(--add) 34%, transparent);
+  background: color-mix(in srgb, var(--add) 12%, transparent);
+}
+/* 自检裁决是第五条语义轴,同样不进色相竞争:三档的差别只在字重与底色深浅。
+   「判不成立」要最重 —— 它是唯一一个要求 reviewer 停下来看一眼的。 */
+.round-tag.verdict {
+  color: var(--text-dim);
+  border-color: var(--border);
+  background: var(--surface-2);
+}
+.round-tag.verdict.refuted {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* 已有结论的行是「归档态」:压低底色而不是整体调透明,状态 chip 仍需保持可读 */
+.frow.resolved {
+  border-color: var(--border-soft);
+  border-left-color: var(--add);
+  background: var(--surface-2);
+  padding: 9px 11px 8px;
+}
+.frow.resolved .fr-title {
+  font-weight: 500;
+  color: var(--text-dim);
+}
+.fr-note {
+  margin-top: 5px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-faint);
+  padding-left: 8px;
+  border-left: 2px solid var(--border);
+}
+.fr-note.reason {
+  border-left-color: var(--del-gutter);
+}
+/* 复核结论:与 InlineCard 的 c-resnote 同构,带来源标签 */
+.fr-note.res {
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--surface-3);
+  border-left: 2px solid var(--add);
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+.fr-note.res.wontfix {
+  border-left-color: var(--agent);
+}
+.fr-note.res .frn-lbl {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--add);
+  margin-right: 6px;
+}
+/* 判据:与 .res 同构,但不用它那条绿边 —— 那条绿是「这事结了」,判据是待人过目的依据 */
+.fr-note.verdict {
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--surface-3);
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+.fr-note.verdict .frn-lbl {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-faint);
+  margin-right: 6px;
+}
+.fr-note.res.wontfix .frn-lbl {
+  color: var(--agent-2);
+}
+/* 结论已定的行内容短,锚点与操作并排即可,不必各占一行 */
+.frow.resolved .fr-foot {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 7px;
+}
+.frow.resolved .fr-foot .anchor {
+  flex: 1;
+  min-width: 0;
+}
+.frow.resolved .fr-foot .sugg-tag {
+  align-self: center;
+}
+.frow.resolved .fr-actions {
+  margin-top: 0;
+  margin-left: auto;
+}
+
+.fg-toggle {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.fg-toggle .fg-caret {
+  color: var(--text-faint);
+  font-size: 10px;
+  width: 9px;
+}
+.fg-toggle .fg-folded {
+  font-size: 11.5px;
+}
+.fg-toggle .fg-folded.fixed {
+  color: var(--add);
+}
+.fg-toggle .fg-folded.wontfix {
+  color: var(--agent-2);
+}
+/* 剔除是归档不是信号,不给它色相:轮次标记已把整条色轴让出去了 */
+.fg-toggle .fg-folded.dropped {
+  color: var(--text-faint);
+}
+
+.card.finding.resolved {
+  opacity: 0.74;
+}
+.c-resnote {
+  margin-top: 7px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-dim);
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--surface-3);
+  border-left: 2px solid var(--add);
+}
+.c-resnote .crn-lbl {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--add);
+  margin-right: 7px;
+}
+/* 判据不是「结了」,不该用复核那条绿边;它是一段待人过目的依据。 */
+.c-resnote.verdict {
+  border-left-color: var(--border-strong, var(--border));
+}
+.c-resnote.verdict .crn-lbl {
+  color: var(--text-dim);
+}
+
+/* 已剔除卡改为纵向:第一行动作,第二行(可选)理由 */
+.c-dismissed {
+  display: block;
+}
+.c-dismissed .dm-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.c-dismissed .dm-why {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 6px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+.c-dismissed .dm-why:hover {
+  color: var(--text);
+  border-color: var(--border-strong, var(--border));
+}
+.c-dismissed .dm-reason {
+  margin-top: 7px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-faint);
+  padding-left: 9px;
+  border-left: 2px solid var(--del-gutter);
+}
+/* 复核已修复自动结案:同为剔除态,但语义是「问题没了」而非「不是问题」,故走 add 色而非 del 色 */
+.c-dismissed.auto .dm-x {
+  color: var(--add);
+}
+.c-dismissed.auto .dm-t {
+  text-decoration: none;
+}
+.c-dismissed.auto .dm-reason {
+  border-left-color: color-mix(in srgb, var(--add) 40%, transparent);
+}
+.c-dismissed .dm-edit {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.c-dismissed .dm-edit input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11.5px;
+}
+.c-dismissed .dm-edit input:focus {
+  outline: none;
+  border-color: var(--agent-line);
+}
+/* 与同行输入框等高:按钮不自带高度,只给左右内距会矮一截、底对不齐 */
+.c-dismissed .dm-save {
+  flex: none;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--on-solid);
+  background: var(--accent-solid);
+  box-shadow: var(--glow-accent);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.c-dismissed .dm-save:hover {
+  background: var(--accent-solid-hover);
+}
+.c-dismissed .dm-save:focus-visible {
+  outline: 2px solid var(--agent-line);
+  outline-offset: 2px;
+}

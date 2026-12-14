@@ -165,9 +165,7 @@ export class GitHubPrSource implements Source {
   constructor(private readonly target: ReviewTarget) {}
 
   async prepare(): Promise<PreparedSource> {
-    const parsed = parsePrRef(this.target.ref);
-    this.num = parsed.num;
-    this.nwo = parsed.nwo || (await this.deriveNwo());
+    ({ nwo: this.nwo, num: this.num } = await resolvePrRef(this.target.ref, this.target.repoPath));
 
     const metaJson = await run('gh', [
       'pr', 'view', this.num, '--repo', this.nwo,
@@ -276,11 +274,5 @@ export class GitHubPrSource implements Source {
 
   async dispose(): Promise<void> {
     if (this.tmp) rmSync(this.tmp, { recursive: true, force: true });
-  }
-
-  private async deriveNwo(): Promise<string> {
-    if (!this.target.repoPath) throw new Error('PR 引用缺 owner/repo,且未提供 repoPath');
-    const out = await run('gh', ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], this.target.repoPath);
-    return out.trim();
   }
 }

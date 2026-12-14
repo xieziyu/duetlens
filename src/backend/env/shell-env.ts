@@ -94,21 +94,33 @@ function mergePath(...sources: string[]): string {
   return out.join(path.delimiter);
 }
 
+let envPromise: Promise<void> | null = null;
+
 /**
  * 探测并就地改写 `process.env`。必须在任何 spawn 外部 CLI 之前 await 完
- * (环境检查、codex app-server 都读 spawn 时刻的 process.env)。
+ * (环境检查、codex app-server、git/gh 都读 spawn 时刻的 process.env)。
  *
+ * 允许多次调用与按需等待({@link waitEnvReady}),使主进程冷启动建窗不被登录 shell 探测阻塞。
  * 已存在的键一律不覆盖:本进程自己设的、以及 launchd / 命令行传进来的,都比 rc 里的更贴近本次启动。
  */
-export async function hydrateEnv(): Promise<void> {
-  if (process.platform !== 'darwin') return;
-  const shellEnv = await probeLoginShell();
+export function hydrateEnv(): Promise<void> {
+  if (envPromise) return envPromise;
+  envPromise = (async () => {
+    if (process.platform !== 'darwin') return;
+    const shellEnv = await probeLoginShell();
 
-  const fallback = fallbackDirs().filter((d) => existsSync(d));
-  process.env.PATH = mergePath(process.env.PATH ?? '', shellEnv?.get('PATH') ?? '', ...fallback);
+    const fallback = fallbackDirs().filter((d) => existsSync(d));
+    process.env.PATH = mergePath(process.env.PATH ?? '', shellEnv?.get('PATH') ?? '', ...fallback);
 
-  for (const [key, value] of shellEnv ?? []) {
-    if (NEVER_ADOPT.has(key) || process.env[key] !== undefined) continue;
-    process.env[key] = value;
-  }
+    for (const [key, value] of shellEnv ?? []) {
+      if (NEVER_ADOPT.has(key) || process.env[key] !== undefined) continue;
+      process.env[key] = value;
+    }
+  })();
+  return envPromise;
+}
+
+/** 若主进程已启动 shell 环境探测,等到它落地再 spawn 外部 CLI;脚本/测试未调 hydrateEnv 时立即返回。 */
+export function waitEnvReady(): Promise<void> {
+  return envPromise ?? Promise.resolve();
 }

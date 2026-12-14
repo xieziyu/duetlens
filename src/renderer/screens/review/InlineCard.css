@@ -1,0 +1,414 @@
+/* ---------- 内联 finding 卡(锚定在 diff 行处)---------- */
+.inline {
+  padding: 8px 16px 14px 78px;
+  background: linear-gradient(180deg, var(--agent-soft), transparent);
+}
+.inline .card + .card {
+  margin-top: 10px;
+}
+.card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  overflow: hidden;
+  box-shadow: var(--shadow);
+}
+.card.agent {
+  border-left: 2px solid var(--agent);
+}
+.card.human {
+  border-left: 2px solid var(--human);
+}
+.card.focused {
+  border-color: var(--agent);
+  box-shadow: 0 0 0 2px var(--agent-soft);
+}
+.card.submitted {
+  border-left-color: var(--add);
+}
+.card.dismissed {
+  opacity: 0.55;
+  border-style: dashed;
+}
+/* 同 .fr-top:徽标可以一直加下去,窄栏下不换行就会出框。 */
+.card .c-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 9px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-soft);
+}
+.who {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--text);
+}
+.av {
+  width: 19px;
+  height: 19px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+}
+.av.agent {
+  background: var(--agent-soft);
+  color: var(--agent-2);
+  border: 1px solid var(--agent-line);
+}
+.av.human {
+  background: var(--human-soft);
+  color: var(--human);
+  border: 1px solid var(--human-line);
+}
+.card .c-head .sev {
+  margin-left: auto;
+}
+.tool-tag {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+  margin-left: auto;
+}
+.c-body {
+  padding: 11px 13px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+.c-title {
+  color: var(--text);
+  font-weight: 600;
+  display: block;
+  margin-bottom: 5px;
+}
+.card.dismissed .c-title {
+  text-decoration: line-through;
+}
+.c-prose {
+  line-height: 1.6;
+}
+.c-prose p {
+  margin: 0 0 7px;
+}
+.c-prose p:last-child {
+  margin-bottom: 0;
+}
+.c-prose strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.c-prose code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  background: var(--surface-3);
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--agent-2);
+}
+.c-prose .md-ul {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+.c-prose .md-ul li {
+  margin: 3px 0;
+}
+.c-prose .md-code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-x: auto;
+  margin: 8px 0;
+  padding: 9px 11px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--surface-3);
+  color: var(--text);
+}
+.c-prose .md-code code {
+  font: inherit;
+  background: none;
+  padding: 0;
+  color: inherit;
+}
+/* suggestion 预览:补丁正文可见,不再仅提示存在 */
+.c-sugg {
+  padding: 0 13px 11px;
+}
+.c-sugg-lbl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--agent-2);
+}
+.c-sugg-lbl .dia {
+  color: var(--agent-2);
+}
+/* GitHub 式 suggestion diff:删原行(红)/ 增 suggestion(绿),配色对齐 diff 行 */
+.c-sugg-diff {
+  margin: 6px 0 0;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  overflow: hidden;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.csd-row {
+  display: flex;
+}
+.csd-gut {
+  flex: none;
+  width: 22px;
+  text-align: center;
+  user-select: none;
+}
+.csd-code {
+  flex: 1;
+  padding-right: 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
+}
+.csd-row.del {
+  background: var(--del-bg);
+}
+.csd-row.del .csd-gut {
+  background: var(--del-gutter);
+  color: var(--del);
+}
+.csd-row.add {
+  background: var(--add-bg);
+}
+.csd-row.add .csd-gut {
+  background: var(--add-gutter);
+  color: var(--add);
+}
+.card-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 13px 11px;
+}
+.anchor-tag {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.sub-tag {
+  font-size: 11px;
+  color: var(--add);
+  margin-left: auto;
+}
+
+/* ---------- off-diff findings 区 ---------- */
+.offdiff {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-soft);
+  background: color-mix(in oklab, var(--human) 4%, transparent);
+}
+.offdiff-head {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--human);
+  padding: 4px 4px 8px 66px;
+}
+.offdiff .inline {
+  padding: 4px 4px 8px 66px;
+  background: none;
+}
+/* 整文件不在 diff 内:比行级 off-diff 再弱一档,path 折行不撑破容器 */
+.offdiff.absent {
+  background: color-mix(in oklab, var(--text-deco) 5%, transparent);
+}
+.offdiff.absent .offdiff-head {
+  color: var(--text-faint);
+}
+.offdiff.absent .offdiff-head .mono {
+  word-break: break-all;
+}
+.hunk {
+  border-bottom: 1px solid var(--border-soft);
+}
+.hunk-label {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--hunk-fg);
+  background: var(--hunk-bg);
+  padding: 5px 16px;
+  border-top: 1px solid var(--border-soft);
+  border-bottom: 1px solid var(--border-soft);
+}
+.hunk-label .ctx {
+  /* 所在函数/类是定位信息,不是注脚;这条带底色被 --agent-soft 抬过,faint 在上面掉到 4.2:1 */
+  color: var(--text-dim);
+  margin-left: 14px;
+}
+/* diff 外上下文展开条:虚线贯穿整行、中间浮一颗可点药丸;整行可点 */
+.gap-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  cursor: pointer;
+}
+.gap-bar::before,
+.gap-bar::after {
+  content: '';
+  flex: 1;
+  border-top: 1px dashed var(--border);
+}
+.gap-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.gap-bar:hover .gap-pill {
+  color: var(--agent-2);
+  border-color: var(--agent-line);
+  background: var(--agent-soft);
+}
+.gap-bar:hover::before,
+.gap-bar:hover::after {
+  border-color: var(--agent-line);
+}
+.gap-ic {
+  color: var(--agent-2);
+}
+.gap-rng {
+  color: var(--text-faint);
+}
+/* 每张 code 表一个横滚容器;DiffPane 把同一份 diff 的多张表的 scrollLeft 同步 */
+.code-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.code-scroll::-webkit-scrollbar {
+  height: 9px;
+}
+.code-scroll::-webkit-scrollbar-thumb {
+  background: var(--scroll);
+  border-radius: 6px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.75;
+  width: 100%;
+  border-collapse: collapse;
+}
+.code td {
+  padding: 0;
+}
+.ln {
+  /* 三处一致才锁得住:长行把表撑出容器时 auto 布局会把行号/gutter 压到近乎为零,
+     只写 width 拦不住 */
+  width: 48px;
+  min-width: 48px;
+  max-width: 48px;
+  text-align: right;
+  padding: 0 10px 0 8px;
+  color: var(--text-faint);
+  font-size: 11px;
+  user-select: none;
+  border-right: 1px solid var(--border-soft);
+  vertical-align: top;
+  /* 定位基准:hover 的「发起 discussion」＋ 覆在这一格上 */
+  position: relative;
+}
+.gutter {
+  width: 22px;
+  min-width: 22px;
+  max-width: 22px;
+  text-align: center;
+  color: var(--text-faint);
+  user-select: none;
+  position: relative;
+}
+/* 长行让 code 表整体横滚,行号与 gutter 必须钉在左侧 —— 跟着滑走就既读不到行号、
+   也够不着挂在行号格上的 ＋。split 表是 fixed 布局不横滚,不需要。
+   放在 .row.add/.del 的着色规则之前:同特异度,让后者赢得 gutter 背景。 */
+.code.unified .ln,
+.code.unified .gutter {
+  position: sticky;
+  z-index: 1;
+  background: var(--bg);
+}
+.code.unified .ln {
+  left: 0;
+}
+.code.unified .gutter {
+  left: 48px;
+}
+/* gutter 锚点圆点:有 finding / 讨论的行(agent 天蓝 · human 琥珀),点击跳转。
+   限定在 .code 内,避免泄漏到同名 class 的文本锚点(如 FindingRow 的 .fr-foot .anchor)。 */
+.code .anchor {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--bg);
+  cursor: pointer;
+}
+.code .anchor:hover {
+  transform: translate(-50%, -50%) scale(1.25);
+}
+.code .anchor.agent {
+  background: var(--agent);
+}
+.code .anchor.human {
+  background: var(--human);
+}
+/* split 视图无 gutter 列,圆点落在新侧行号格 */
+.code.split .ln.new {
+  position: relative;
+}
+.code.split .ln.new.has-anchor {
+  padding-left: 14px;
+}
+.code.split .ln.new .anchor {
+  left: 8px;
+}
+.src {
+  padding: 0 14px 0 12px;
+  white-space: pre;
+  color: var(--code-text);
+}
+.row:hover .src {
+  background: var(--hover);
+}
+.row.add .src {
+  background: var(--add-bg);
+}
+/* gutter 在 unified 里是钉住的,底色必须不透明;两个 -gutter token 都是半透明,
+   故垫一层实底再让色调叠上去,否则横滚时代码从格子底下透出来。 */
+.row.add .gutter {
+  background: linear-gradient(var(--add-gutter), var(--add-gutter)), var(--bg);
+  color: var(--add);
+}
+.row.del .src {
+  background: var(--del-bg);
+}
+.row.del .gutter {
+  background: linear-gradient(var(--del-gutter), var(--del-gutter)), var(--bg);
+  color: var(--del);
+}

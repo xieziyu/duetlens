@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { AGENT_DEFAULT_MODEL_LABELS, AGENT_LABELS, REVIEW_STATUS_LABELS, UNSCANNED_LABEL, type AgentKind, type ReviewStatus } from '@shared/domain';
 import type { TokenUsage } from '@shared/agent-events';
 
@@ -32,7 +33,7 @@ function contextTitle(agent: AgentKind, { used, cumulative, total }: TokenUsage)
   return `${ctx} · 本次会话累计 ${cumulative.toLocaleString()} tokens`;
 }
 
-export function ReviewStatusBar({
+export const ReviewStatusBar = memo(function ReviewStatusBar({
   status,
   unscanned,
   round,
@@ -131,4 +132,4 @@ export function ReviewStatusBar({
       </button>
     </footer>
   );
-}
+});

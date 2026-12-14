@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { Discussion, Finding, FindingProposal, Message, Review, ReviewIntensity, Severity, Triage, UiSettings } from '@shared/domain';
-import { AGENT_LABELS, DEFAULT_UI_SETTINGS, INTENSITY_LABELS, isUnscanned, VERDICT_LABELS } from '@shared/domain';
-import type { DiffFile } from '@shared/diff';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { Discussion, Finding, Review, ReviewIntensity, Triage, UiSettings } from '@shared/domain';
+import { DEFAULT_UI_SETTINGS, isUnscanned } from '@shared/domain';
 import type {
   AddFindingInput,
   DiscussionAnchor,
@@ -14,17 +13,14 @@ import { useSettings } from '../settings/SettingsProvider';
 import { SourceIcon } from '../components/SourceIcon';
 import { parsePrRefLoose, sourceTitleRest } from '../review/source-ref';
 import { useIsActiveTab } from '../review/TabVisibility';
-import { useReviewStream, type ReplyStream } from '../review/useReviewStream';
+import { useReviewStream } from '../review/useReviewStream';
 import { useReviewUiState } from '../review/useReviewUiState';
 import { FileTree } from './review/FileTree';
-import { ExternalIcon, FileActionsProvider, OpenEditorButton } from './review/FileActions';
+import { ExternalIcon, FileActionsProvider } from './review/FileActions';
 import { DiffPane, type DiffView } from './review/DiffPane';
-import { DiscussionTab } from './review/DiscussionTab';
 import type { UnsentDraft } from './review/Composer';
-import { SummaryTab } from './review/SummaryTab';
 import { ScanProgressBar } from './review/ScanProgressBar';
-import { ScanActivityFeed } from './review/ScanActivity';
-import { coveredFiles, type Activity } from './review/scan-activity';
+import { coveredFiles } from './review/scan-activity';
 import { deriveScanSteps } from './review/scan-progress';
 import { KbdHelp } from '../components/KbdHelp';
 import {
@@ -34,26 +30,17 @@ import {
   isLiveSessionLimit,
   stripLimitCode,
 } from '../components/CapacityNotice';
-import { LensScanArt } from '../components/LensScanArt';
 import { Resizer } from './review/Resizer';
+import { RightPanel, RIGHT_TABS, type RightTab } from './review/RightPanel';
 import { ReviewStatusBar } from './review/StatusBar';
 import { describeRoundError, describeSendFailure } from './review/round-error';
 import { RerunPanel } from './review/RerunPanel';
 import { ScopeSwitcher } from './review/ScopeMenu';
-import { newStartId, roundSteps, StartSteps, type StartStep } from '../components/StartProgress';
-import { LaunchError } from './review/LaunchError';
+import { newStartId, roundSteps } from '../components/StartProgress';
 import { isRerunKey, primaryModifier } from '../keys';
 import { LogoMark } from '../components/LogoMark';
 import { Wordmark } from '../components/Wordmark';
-import {
-  currentResolution,
-  currentVerdict,
-  isFixedResolved,
-  isNewThisRound,
-  isSettled,
-  isWontFixThisRound,
-  roundSummary,
-} from './review/rounds';
+import { roundSummary } from './review/rounds';
 import { isSubmittable } from '@shared/github-review';
 import './ReviewScreen.css';
 import './review/review-syntax.css';
@@ -63,8 +50,6 @@ const LEFT_MAX = 460;
 const RIGHT_MIN = 300;
 const RIGHT_MAX = 620;
 
-type RightTab = 'discussion' | 'findings' | 'summary';
-
 /** 去掉一个键;键不在就原样返回,避免白白换掉引用触发下游重渲染。 */
 function dropKey<T>(map: Record<string, T>, key: string): Record<string, T> {
   if (!(key in map)) return map;
@@ -73,7 +58,6 @@ function dropKey<T>(map: Record<string, T>, key: string): Record<string, T> {
   return rest;
 }
 
-const RIGHT_TABS: RightTab[] = ['discussion', 'findings', 'summary'];
 const isRightTab = (t: string | null): t is RightTab => t !== null && RIGHT_TABS.includes(t as RightTab);
 
 /**
@@ -404,16 +388,16 @@ function ReviewPane({
   // 定位是「请求」不是「状态」:滚走之后再点同一处,值没变则 DiffPane 的定位 effect 不会重跑,
   // 于是那次点击落空。每发起一次定位就自增,让重复定位也带得动。
   const [focusFindingNonce, setFocusFindingNonce] = useState(0);
-  const requestFocusFinding = (id: string) => {
+  const requestFocusFinding = useCallback((id: string) => {
     setFocusFindingId(id);
     setFocusFindingNonce((n) => n + 1);
-  };
+  }, []);
   const [activePathNonce, setActivePathNonce] = useState(0);
   // 只给「用户要求跳过去」用;DiffPane 自己滚完回报的选中文件走 setActivePath,否则会再滚一次
-  const requestFocusFile = (path: string) => {
+  const requestFocusFile = useCallback((path: string) => {
     setActivePath(path);
     setActivePathNonce((n) => n + 1);
-  };
+  }, []);
   // 左栏文件检索:纯导航态不持久化;由屏持有才能在换 review 时清掉,并让 ⌘⇧F 把焦点甩进输入框
   const [fileQuery, setFileQuery] = useState('');
   const fileQueryRef = useRef<HTMLInputElement>(null);
@@ -450,46 +434,67 @@ function ReviewPane({
   const leftW = settings.leftWidth;
   const rightW = settings.rightWidth;
   const diffView = settings.defaultDiffView;
-  const setDiffView = (v: DiffView) => update({ defaultDiffView: v });
+  const setDiffView = useCallback((v: DiffView) => update({ defaultDiffView: v }), [update]);
+  const setFileListView = useCallback((v: UiSettings['fileListView']) => update({ fileListView: v }), [update]);
+  const onFindClose = useCallback(() => setFindNonce(0), []);
+  const onShowFailure = useCallback(() => setRevealFailure((n) => n + 1), []);
+  const onOpenHelp = useCallback(() => setHelpOpen(true), []);
   // per-file 已看/折叠 + 最近 tab:per-review 持久化态(后端 review_ui_state),挂载拉取 + 去抖写回
   const { viewed, collapsed, activeTab, onToggleViewed, onToggleCollapsed, expandFile, setActiveTab } =
     useReviewUiState(reviewId, settings.collapseViewedFiles);
   // tab 优先用该 review 记住的;无记忆时回落到全局默认偏好。切 tab 只写 per-review。
   const tab: RightTab = isRightTab(activeTab) ? activeTab : settings.defaultTab;
-  const setTab = (t: RightTab) => setActiveTab(t);
+  const setTab = useCallback((t: RightTab) => setActiveTab(t), [setActiveTab]);
 
   // 折叠的文件整段内容都不在 DOM 里,内联卡自然也没有 —— 任何跳到代码的动作都得先把它放出来,
   // 否则滚动落空、中栏停在上一处。展开与两处状态更新同批提交,effect 跑时卡片已经在了。
-  const revealFile = (path: string) => {
-    requestFocusFile(path);
-    expandFile(path);
-  };
+  const revealFile = useCallback(
+    (path: string) => {
+      requestFocusFile(path);
+      expandFile(path);
+    },
+    [requestFocusFile, expandFile],
+  );
 
-  const focusFinding = (f: Finding) => {
-    revealFile(f.file);
-    requestFocusFinding(f.id);
-    // 点 finding 亦选中其讨论线程,切到 Discussion 栏即见对话(不强制换 tab)
-    setActiveDiscussionId(f.discussionId);
-  };
+  const focusFinding = useCallback(
+    (f: Finding) => {
+      revealFile(f.file);
+      requestFocusFinding(f.id);
+      // 点 finding 亦选中其讨论线程,切到 Discussion 栏即见对话(不强制换 tab)
+      setActiveDiscussionId(f.discussionId);
+    },
+    [revealFile, requestFocusFinding],
+  );
 
   // 内联卡「追问」:选中该 finding 的承载线程并切到 Discussion 栏,composer 即刻可用。
   // 与 focusFinding 的区别只在强制换 tab —— 后者是定位,这里是明确要开聊。
-  const discussFinding = (f: Finding) => {
-    expandFile(f.file);
-    requestFocusFinding(f.id);
-    setActiveDiscussionId(f.discussionId);
-    setTab('discussion');
-  };
+  const discussFinding = useCallback(
+    (f: Finding) => {
+      expandFile(f.file);
+      requestFocusFinding(f.id);
+      setActiveDiscussionId(f.discussionId);
+      setTab('discussion');
+    },
+    [expandFile, requestFocusFinding, setTab],
+  );
 
-  const focusDiscussion = (id: string) => {
-    setActiveDiscussionId(id);
-    setTab('discussion');
-    // 选中不同 discussion 时同步把 diff 跳到其锚点代码(点 finding 卡走 focusFinding,此处覆盖列表选择)
-    const d = discussions.find((x) => x.id === id);
-    if (d?.file) revealFile(d.file);
-    const f = findings.find((x) => x.discussionId === id);
-    if (f) requestFocusFinding(f.id);
-  };
+  const discussionsRef = useRef(discussions);
+  discussionsRef.current = discussions;
+  const findingsRef = useRef(findings);
+  findingsRef.current = findings;
+
+  const focusDiscussion = useCallback(
+    (id: string) => {
+      setActiveDiscussionId(id);
+      setTab('discussion');
+      // 选中不同 discussion 时同步把 diff 跳到其锚点代码(点 finding 卡走 focusFinding,此处覆盖列表选择)
+      const d = discussionsRef.current.find((x) => x.id === id);
+      if (d?.file) revealFile(d.file);
+      const f = findingsRef.current.find((x) => x.discussionId === id);
+      if (f) requestFocusFinding(f.id);
+    },
+    [setTab, revealFile, requestFocusFinding],
+  );
 
   // 向某条 discussion 追问:先乐观上屏 user 气泡再显打字指示(否则 IPC/续接延迟会让「回复中」抢先出现),
   // 落库后权威 message 事件替换乐观占位。
@@ -1038,6 +1043,11 @@ function ReviewPane({
     ? sourceTitleRest(review.source, review.sourceRef, review.title, review.headRef)
     : '';
 
+  const statusRound = useMemo(
+    () => (unscanned ? null : roundSummary(rounds, currentRound)),
+    [unscanned, rounds, currentRound],
+  );
+
   // URL 解析与打开都在 main 侧(ref 可能只有 PR 号,需借 repoPath 推断仓库)
   const openInBrowser = useCallback(() => {
     if (!reviewId) return;
@@ -1224,7 +1234,7 @@ function ReviewPane({
             onQueryChange={setFileQuery}
             inputRef={fileQueryRef}
             view={settings.fileListView}
-            onViewChange={(v) => update({ fileListView: v })}
+            onViewChange={setFileListView}
           />
           )}
           <Resizer
@@ -1272,7 +1282,7 @@ function ReviewPane({
             onSelectFile={setActivePath}
             onExpandFile={expandFile}
             findNonce={findNonce}
-            onFindClose={() => setFindNonce(0)}
+            onFindClose={onFindClose}
             keysSuspended={modalOpen}
             onComposeDraftChange={setAnnotateDraft}
           />
@@ -1347,15 +1357,15 @@ function ReviewPane({
       <ReviewStatusBar
         status={status}
         unscanned={unscanned}
-        round={unscanned ? null : roundSummary(rounds, currentRound)}
+        round={statusRound}
         agent={review?.agent ?? 'codex'}
         model={review?.model ?? null}
         effort={review?.reasoningEffort ?? null}
         tokenUsage={unscanned ? null : tokenUsage}
         lastTool={unscanned ? null : lastTool}
         failureHint={failedRound ? describeRoundError(failedRound.errorKind, review?.agent).title : null}
-        onShowFailure={() => setRevealFailure((n) => n + 1)}
-        onOpenHelp={() => setHelpOpen(true)}
+        onShowFailure={onShowFailure}
+        onOpenHelp={onOpenHelp}
       />
     </div>
   );
@@ -1372,617 +1382,5 @@ function ReviewPane({
     >
       {screen}
     </FileActionsProvider>
-  );
-}
-
-const SEV_ORDER: Severity[] = ['high', 'medium', 'low'];
-const SEV_LABEL: Record<Severity, string> = { high: 'High', medium: 'Med', low: 'Low' };
-
-function RightPanel({
-  tab,
-  onTab,
-  grouping,
-  findings,
-  discussions,
-  messages,
-  review,
-  diff,
-  scanning,
-  unscanned,
-  scopePinned,
-  scanBlocked,
-  scanSteps,
-  scanStage,
-  scanStarting,
-  scanError,
-  onStartScan,
-  scanLit,
-  activity,
-  roundStartedAt,
-  scanCoverage,
-  currentRound,
-  onPickFinding,
-  onTriage,
-  activeDiscussionId,
-  onSelectDiscussion,
-  awaitingReply,
-  streams,
-  onStopReply,
-  replyFailure,
-  unsent,
-  onRestoreUnsent,
-  onComposerSend,
-  onComposerDraftChange,
-  onStartGlobalDiscussion,
-  onJumpToCode,
-  ensureMessages,
-  onPromote,
-  onClearMessages,
-  proposals,
-  onApplyProposal,
-  onSkipProposal,
-  onUndoProposal,
-  categoryFilter,
-  onClearCategory,
-  onPickCategory,
-  onOpenFile,
-}: {
-  tab: RightTab;
-  onTab: (t: RightTab) => void;
-  grouping: UiSettings['findingsGrouping'];
-  findings: Finding[];
-  discussions: Discussion[];
-  messages: Record<string, Message[]>;
-  review: Review | null;
-  diff: DiffFile[];
-  scanning: boolean;
-  /** 这个范围还没机审过:Findings 栏摆「运行机审」而不是扫描/干净通过的结论 */
-  unscanned: boolean;
-  /** 看的是 PR 里的一个提交(而不是整个 PR);空态文案据此说清审的是哪一份 */
-  scopePinned: boolean;
-  /** 正在切到别的范围:此刻开跑会打在马上要被换掉的那一份上 */
-  scanBlocked: boolean;
-  scanSteps: StartStep[];
-  scanStage: ReviewStartStage;
-  scanStarting: boolean;
-  scanError: string | null;
-  onStartScan: () => Promise<void>;
-  /** 扫描空态动画点亮的行数 = 已完成的阶段数 */
-  scanLit: number;
-  /** 本轮 agent 的动作流;扫描空态那块大空白就靠它说话 */
-  activity: Activity[];
-  roundStartedAt: number | null;
-  /** 取证覆盖(改动文件已被读过的比例);与下面那个 coverage 局部量不是一回事 */
-  scanCoverage: { covered: number; total: number } | null;
-  currentRound: number;
-  onPickFinding: (f: Finding) => void;
-  onTriage: (finding: Finding, triage: Triage, reason?: string | null) => void;
-  activeDiscussionId: string | null;
-  onSelectDiscussion: (id: string) => void;
-  awaitingReply: ReadonlySet<string>;
-  streams: Record<string, ReplyStream[]>;
-  onStopReply: (discussionId: string) => Promise<unknown>;
-  replyFailure: Record<string, string>;
-  unsent: UnsentDraft[];
-  onRestoreUnsent: (d: UnsentDraft) => void;
-  onComposerSend: (text: string) => void | Promise<void>;
-  onComposerDraftChange: (hasDraft: boolean) => void;
-  onStartGlobalDiscussion: () => Promise<string | null>;
-  onJumpToCode: (d: Discussion) => void;
-  ensureMessages: (id: string) => void;
-  onPromote: (discussionId: string) => void;
-  onClearMessages: (discussionId: string) => void;
-  proposals: FindingProposal[];
-  onApplyProposal: (proposalId: string) => Promise<unknown>;
-  onSkipProposal: (proposalId: string) => Promise<unknown>;
-  onUndoProposal: (proposalId: string) => Promise<unknown>;
-  categoryFilter: string | null;
-  onClearCategory: () => void;
-  onPickCategory: (cat: string) => void;
-  onOpenFile: (path: string) => void;
-}) {
-  const filtered = useMemo(
-    () => (categoryFilter ? findings.filter((f) => (f.category ?? '未分类') === categoryFilter) : findings),
-    [findings, categoryFilter],
-  );
-  // 已有结论的条目移出主列表 —— 它们不再是待处理的意见,留在原位只会淹没真正要看的东西。
-  // 「已修复」与「作者已回应」分开两组:后者还需 reviewer 决定接不接受作者的说法。
-  const fixed = useMemo(
-    () => filtered.filter((f) => isFixedResolved(f, currentRound)),
-    [filtered, currentRound],
-  );
-  // 「采纳」会把这组的条目转成剔除态,那一刻它就不再等 reviewer 表态,该走剔除组而不是继续占着这里。
-  const wontFix = useMemo(
-    () => filtered.filter((f) => isWontFixThisRound(f, currentRound) && f.triage !== 'dismiss'),
-    [filtered, currentRound],
-  );
-  // reviewer 主动剔除的同理:结论已经下了,划着删除线待在严重度分组里只是占位。
-  // 判定已修复的自动剔除除外 —— 那是 agent 的结论,自有一组。
-  const droppedList = useMemo(
-    () => filtered.filter((f) => f.triage === 'dismiss' && !isFixedResolved(f, currentRound)),
-    [filtered, currentRound],
-  );
-  const shown = useMemo(
-    () => filtered.filter((f) => !isSettled(f, currentRound) && f.triage !== 'dismiss'),
-    [filtered, currentRound],
-  );
-  // findings 分组:按严重度(high▸low)或按文件;渲染统一走 groups 列表。
-  // 文件不在本次 diff 内的 finding 在中栏统一堆在底部 off-diff 区,列表里也抽成末尾专组,
-  // 免得点着点着 diff 在改动处与底部之间来回弹。
-  const groups = useMemo(() => {
-    const diffPaths = new Set(diff.map((f) => f.path));
-    const inDiff = shown.filter((f) => diffPaths.has(f.file));
-    const absent = shown.filter((f) => !diffPaths.has(f.file));
-    let main: { key: string; header: ReactNode; findings: Finding[] }[];
-    if (grouping === 'file') {
-      const byFile = new Map<string, Finding[]>();
-      for (const f of inDiff) {
-        const arr = byFile.get(f.file);
-        if (arr) arr.push(f);
-        else byFile.set(f.file, [f]);
-      }
-      main = [...byFile.entries()].map(([file, fs]) => ({
-        key: file,
-        header: <span className="fg-file mono">{file}</span>,
-        findings: fs,
-      }));
-    } else {
-      const bySev: Record<Severity, Finding[]> = { high: [], medium: [], low: [] };
-      for (const f of inDiff) bySev[f.severity].push(f);
-      main = SEV_ORDER.filter((sev) => bySev[sev].length > 0).map((sev) => ({
-        key: sev,
-        header: <span className={`sev sev-${sev}`}>{SEV_LABEL[sev]}</span>,
-        findings: bySev[sev],
-      }));
-    }
-    if (absent.length > 0) {
-      main.push({
-        key: '__absent__',
-        header: <span className="fg-absent">◇ 文件不在改动内</span>,
-        findings: absent,
-      });
-    }
-    return main;
-  }, [shown, grouping, diff]);
-  const kept = shown.length;
-  const dropped = droppedList.length;
-  const coverage = useMemo(() => {
-    let a = 0;
-    let d = 0;
-    for (const f of diff) {
-      a += f.additions;
-      d += f.deletions;
-    }
-    return { files: diff.length, additions: a, deletions: d };
-  }, [diff]);
-
-  return (
-    <div className="right pane">
-      <div className="tabs">
-        {RIGHT_TABS.map((t) => (
-          <button key={t} className={`tab${t === tab ? ' on' : ''}`} onClick={() => onTab(t)}>
-            {t === 'discussion' ? 'Discussion' : t === 'findings' ? 'Findings' : 'Summary'}
-            {t === 'discussion' && discussions.length > 0 && (
-              <span className="tab-count">{discussions.length}</span>
-            )}
-            {t === 'findings' && findings.length > 0 && <span className="tab-count">{findings.length}</span>}
-            {t === 'findings' && scanning && <span className="tab-spin" aria-hidden />}
-          </button>
-        ))}
-      </div>
-
-      {tab === 'findings' && (
-        <div className="tab-body">
-          {/* 列表里已经有东西时(重跑必然如此,首轮也在第一条报出后如此),整屏空态的镜片画面
-              没有位置可站,于是扫描期这一栏就只剩 tab 上一枚小转圈。压成一条同样的镜片横幅置顶,
-              让「还在读、下面这些还不是结论」在本栏自成一句,不必抬头看进度条。 */}
-          {scanning && findings.length > 0 && (
-            <div className="fscan-strip">
-              <LensScanArt className="fss-art" lit={scanLit} />
-              <div className="fss-text">
-                <div className="fss-title">
-                  {currentRound > 1 ? `第 ${currentRound} 轮复核中` : 'agent 通读改动中'}
-                </div>
-                <p className="fss-sub">
-                  {currentRound > 1
-                    ? '正在逐条复核既有结论并重扫最新改动,判定与新发现即刻更新在此。'
-                    : '发现即刻出现在此,下面这些还不是最终清单。'}
-                </p>
-              </div>
-            </div>
-          )}
-          {categoryFilter && (
-            <div className="cat-filter">
-              筛选 · <b>{categoryFilter}</b>
-              <button className="cf-x" onClick={onClearCategory} title="清除筛选">
-                ✕
-              </button>
-            </div>
-          )}
-          {shown.length === 0 && fixed.length === 0 && wontFix.length === 0 && droppedList.length === 0 &&
-            (categoryFilter ? (
-              <p className="empty-note">无 {categoryFilter} 分类的 findings。</p>
-            ) : unscanned ? (
-              // 还没机审过:这一格将来会出 findings,所以开跑的按钮就放在这里 ——
-              // 藏进顶栏或另开一张面板的话,人会盯着一栏空白等一件根本没开始的事
-              <ScopeIdle
-                review={review}
-                pinned={scopePinned}
-                blocked={scanBlocked}
-                steps={scanSteps}
-                stage={scanStage}
-                starting={scanStarting}
-                error={scanError}
-                onRun={onStartScan}
-              />
-            ) : scanning ? (
-              // 扫描期零 finding 只是「还没报出来」,不能给干净通过的结论。这一屏空着最久,
-              // 用启动浮层同一套镜片扫描画面把「还在读」画出来,而不是一行容易被当成结论的短提示。
-              <div className="fscan">
-                <LensScanArt className="fscan-art" lit={scanLit} />
-                <div className="fscan-title">agent 通读改动中</div>
-                <p className="fscan-sub">
-                  发现即刻出现在此。不必等它跑完 —— 左侧 diff 全程可读,框选代码就能直接提问。
-                </p>
-                {/* 这一屏空着最久(实测首条 finding 中位 169s),把这块空白让给动作流:
-                    第一条 finding 一出现本块即被 .fscan-strip 取代,所以它只服务于最难熬那几分钟。 */}
-                {activity.length > 0 && (
-                  <div className="fs-feed">
-                    <div className="ff-head">
-                      <b>agent 在做什么</b>
-                      <span className="ff-sp" />
-                      {scanCoverage && scanCoverage.total > 0 && (
-                        <span>
-                          {scanCoverage.covered}/{scanCoverage.total} 改动文件已读
-                        </span>
-                      )}
-                    </div>
-                    <ScanActivityFeed activity={activity} since={roundStartedAt} />
-                  </div>
-                )}
-              </div>
-            ) : (
-              // 扫描已结束且零 finding = 干净通过:给正向结论 + 覆盖度 + 手动新增引导
-              <div className="findings-clean">
-                <span className="fc-badge">✓</span>
-                <div className="fc-title">未发现需要修复的问题</div>
-                <div className="fc-sub">agent 已通读本次改动,没有报告 finding。</div>
-                {coverage.files > 0 && (
-                  <div className="fc-cover">
-                    已覆盖 {coverage.files} 文件 · +{coverage.additions} −{coverage.deletions} · read-only sandbox
-                  </div>
-                )}
-                <div className="fc-hint">
-                  仍可在左侧点行内 ✎ 或框选代码批注:向 agent 提问,或就地记为 finding。
-                </div>
-              </div>
-            ))}
-          {kept + dropped > 0 && (
-            <div className="fp-toolbar">
-              <span className="fp-tally">
-                保留 <b>{kept}</b> · 剔除 {dropped}
-              </span>
-            </div>
-          )}
-          {groups.map((g) => (
-            <div key={g.key} className="fgroup">
-              <div className="fg-head">
-                {g.header}
-                <span className="fg-n">{g.findings.length}</span>
-                <span className="fg-line" />
-              </div>
-              {g.findings.map((f) => (
-                <FindingRow
-                  key={f.id}
-                  finding={f}
-                  currentRound={currentRound}
-                  onPick={onPickFinding}
-                  onTriage={onTriage}
-                />
-              ))}
-            </div>
-          ))}
-          <FoldedGroup label="✓ 复核判定已修复" tone="fixed" findings={fixed}>
-            {(f) => (
-              <FindingRow
-                key={f.id}
-                finding={f}
-                currentRound={currentRound}
-                onPick={onPickFinding}
-                onTriage={onTriage}
-              />
-            )}
-          </FoldedGroup>
-          {/* 作者已回应的默认展开:这组还等着 reviewer 决定接不接受作者的说法 */}
-          <FoldedGroup label="◇ 作者已回应,未改动" tone="wontfix" findings={wontFix} defaultOpen>
-            {(f) => (
-              <FindingRow
-                key={f.id}
-                finding={f}
-                currentRound={currentRound}
-                onPick={onPickFinding}
-                onTriage={onTriage}
-              />
-            )}
-          </FoldedGroup>
-          <FoldedGroup label="✕ 已剔除" tone="dropped" findings={droppedList}>
-            {(f) => (
-              <FindingRow
-                key={f.id}
-                finding={f}
-                currentRound={currentRound}
-                onPick={onPickFinding}
-                onTriage={onTriage}
-              />
-            )}
-          </FoldedGroup>
-        </div>
-      )}
-
-      {tab === 'discussion' && (
-        <DiscussionTab
-          discussions={discussions}
-          findings={findings}
-          messages={messages}
-          activeId={activeDiscussionId}
-          onSelect={onSelectDiscussion}
-          awaitingReply={awaitingReply}
-          streams={streams}
-          onStopReply={onStopReply}
-          replyFailure={replyFailure}
-          unsent={unsent}
-          onRestoreUnsent={onRestoreUnsent}
-          scanning={scanning}
-          onSend={onComposerSend}
-          onComposerDraftChange={onComposerDraftChange}
-          onStartGlobal={onStartGlobalDiscussion}
-          onJumpToCode={onJumpToCode}
-          ensureMessages={ensureMessages}
-          onPromote={onPromote}
-          onClearMessages={onClearMessages}
-          proposals={proposals}
-          onApplyProposal={onApplyProposal}
-          onSkipProposal={onSkipProposal}
-          onUndoProposal={onUndoProposal}
-        />
-      )}
-      {tab === 'summary' &&
-        (unscanned ? (
-          <div className="tab-body">
-            <div className="scan-note">这个范围还没机审,运行之后 agent 会在这里写下总结。</div>
-          </div>
-        ) : scanning ? (
-          <div className="tab-body">
-            <div className="scan-note">
-              <span className="pulse" /> 扫描完成后生成审核总结…
-            </div>
-          </div>
-        ) : (
-          <SummaryTab
-            review={review}
-            findings={findings}
-            discussionCount={discussions.length}
-            diff={diff}
-            onPickCategory={onPickCategory}
-            onOpenFile={onOpenFile}
-          />
-        ))}
-    </div>
-  );
-}
-
-/**
- * 未机审范围的 Findings 空态:说清「现在有什么、跑了会得到什么」,并把开跑的按钮放在
- * findings 将来会出现的那一格。开跑后原地转阶段进度 —— 轮次一建立,scanbar 就接手了。
- */
-function ScopeIdle({
-  review,
-  pinned,
-  blocked,
-  steps,
-  stage,
-  starting,
-  error,
-  onRun,
-}: {
-  review: Review | null;
-  pinned: boolean;
-  blocked: boolean;
-  steps: StartStep[];
-  stage: ReviewStartStage;
-  starting: boolean;
-  error: string | null;
-  onRun: () => Promise<void>;
-}): React.JSX.Element {
-  return (
-    <div className="scope-idle">
-      <span className="si-ic">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
-          <circle cx="12" cy="12" r="3.2" />
-          <path d="M12 2.5v6.3M12 15.2v6.3" />
-        </svg>
-      </span>
-      <div className="si-title">{pinned ? '这个提交还没有机审' : '整个 PR 还没有机审'}</div>
-      <p className="si-sub">
-        {pinned
-          ? '目前只拉了它相对父提交的 diff。运行机审会带上 PR 的标题、描述与讨论,只审这一个提交;findings 单独归在这个范围下,可以单独提交。'
-          : '目前只拉了这个 PR 的 diff。运行机审会通读整份改动并逐条上报 findings。'}
-      </p>
-      {starting ? (
-        <div className="si-run">
-          <StartSteps steps={steps} stage={stage} hint="启动后本轮机审在后台跑,不用守着这一栏" />
-        </div>
-      ) : (
-        <button className="si-cta" onClick={() => void onRun()} disabled={blocked}>
-          <span className="tri">▶</span> 运行机审
-        </button>
-      )}
-      {error && (
-        <div className="si-err">
-          <LaunchError message={error} />
-        </div>
-      )}
-      <div className="si-alt">
-        或先自己看:在左侧 diff 上<b>框选提问</b>
-      </div>
-      <div className="si-cfg">
-        <span>{INTENSITY_LABELS[review?.intensity ?? 'standard']}</span>
-        {review && <span>{AGENT_LABELS[review.agent]}</span>}
-        {review?.model && <span>{review.model}</span>}
-        {review?.reasoningEffort && <span>{review.reasoningEffort}</span>}
-        <span className="si-cfg-note">沿用整个 PR 的设置</span>
-      </div>
-    </div>
-  );
-}
-
-/** 已经有结论(agent 判定或 reviewer 剔除)的一组 finding:折叠起来不占主列表,标题上带条数。空组不渲染。 */
-function FoldedGroup({
-  label,
-  tone,
-  findings,
-  defaultOpen = false,
-  children,
-}: {
-  label: string;
-  tone: 'fixed' | 'wontfix' | 'dropped';
-  findings: Finding[];
-  defaultOpen?: boolean;
-  children: (f: Finding) => React.ReactNode;
-}) {
-  const [open, setOpen] = useState(defaultOpen);
-  if (findings.length === 0) return null;
-  return (
-    <div className={`fgroup folded-group ${tone}`}>
-      <button className="fg-head fg-toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
-        <span className="fg-caret">{open ? '▾' : '▸'}</span>
-        <span className={`fg-folded ${tone}`}>{label}</span>
-        <span className="fg-n">{findings.length}</span>
-        <span className="fg-line" />
-      </button>
-      {open && findings.map(children)}
-    </div>
-  );
-}
-
-const ORIGIN_LABEL: Record<Finding['origin'], string> = {
-  agent: 'agent',
-  manual: '你',
-  promoted: '你 · 提升',
-};
-
-const basename = (p: string) => p.slice(p.lastIndexOf('/') + 1);
-
-/** 右栏 Findings tab 单行:锚点导航 + triage(剔除/恢复)+ 复审轮次标记。 */
-function FindingRow({
-  finding: f,
-  currentRound,
-  onPick,
-  onTriage,
-}: {
-  finding: Finding;
-  currentRound: number;
-  onPick: (f: Finding) => void;
-  onTriage: (finding: Finding, triage: Triage, reason?: string | null) => void;
-}) {
-  const submitted = f.submission === 'submitted';
-  const dismissed = f.triage === 'dismiss';
-  const resolution = currentResolution(f, currentRound);
-  const verdict = currentVerdict(f, currentRound);
-  const isNew = isNewThisRound(f, currentRound);
-  const fixedResolved = isFixedResolved(f, currentRound);
-  // 已修复组会同时装着历轮结案的条目,给它们把结案轮次点出来,免得看着像本轮刚判的
-  const fixedRound = fixedResolved && f.lastSeenRound < currentRound ? f.lastSeenRound : null;
-  const rowClass =
-    'frow' +
-    (submitted ? ' submitted' : dismissed ? ' dismissed' : ' kept') +
-    (fixedResolved ? ' resolved' : '');
-  const triage = (t: Triage) => (e: React.MouseEvent) => {
-    e.stopPropagation();
-    onTriage(f, t);
-  };
-
-  return (
-    <div className={rowClass} onClick={() => onPick(f)} title="跳到 diff / 打开 discussion">
-      <div className="fr-top">
-        <span
-          className={`sev sev-${f.severity}`}
-          title={f.category ? `${SEV_LABEL[f.severity]} · ${f.category}` : undefined}
-        >
-          {SEV_LABEL[f.severity]}
-          {f.category ? ` · ${f.category}` : ''}
-        </span>
-        {isNew && <span className="round-tag new">本轮新增</span>}
-        {fixedResolved && (
-          <span className="round-tag fixed">
-            ✓ {fixedRound ? `第 ${fixedRound} 轮` : ''}已修复{dismissed ? ' · 自动剔除' : ''}
-          </span>
-        )}
-        {resolution === 'still_present' && <span className="round-tag still">仍存在</span>}
-        {resolution === 'wont_fix' && <span className="round-tag wontfix">◇ 作者已回应</span>}
-        {/* 自检裁决:与 InlineCard 同一枚徽标,右栏是逐条处置的主视图,不能只在 diff 里看得到 */}
-        {verdict && <span className={`round-tag verdict ${verdict}`}>{VERDICT_LABELS[verdict]}</span>}
-        <span className={`origin ${f.origin === 'agent' ? 'agent' : 'human'}`}>
-          <span className="d" />
-          {ORIGIN_LABEL[f.origin]}
-        </span>
-      </div>
-      <div className="fr-title">{f.title}</div>
-      {f.resolutionNote && (resolution || fixedResolved) && (
-        <div className={`fr-note res${resolution === 'wont_fix' ? ' wontfix' : ''}`}>
-          <span className="frn-lbl">{resolution === 'wont_fix' ? '作者' : '复核'}</span>
-          {f.resolutionNote}
-        </div>
-      )}
-      {/* 判据与徽标必须成对:只给结论不给依据,reviewer 无从核对,那枚徽标就成了要人盲信的断言。 */}
-      {verdict && f.verdictNote && (
-        <div className={`fr-note verdict ${verdict}`}>
-          <span className="frn-lbl">判据</span>
-          {f.verdictNote}
-        </div>
-      )}
-      {/* 「✓ 已修复 · 自动剔除」标签已经说明了为何剔除;「采纳」则是把作者的说法原样抄成理由。
-          后者只在上面那条复核结论**当前真的渲染着**时才算重复 —— 它随轮次消失,理由行得接着说下去。 */}
-      {dismissed && f.dismissReason && !fixedResolved && (!resolution || f.dismissReason !== f.resolutionNote) && (
-        <div className="fr-note reason">理由:{f.dismissReason}</div>
-      )}
-      <div className="fr-foot">
-        <span className="mono anchor" title={`${f.file}:${f.line}`}>
-          {basename(f.file)}:{f.line}
-        </span>
-        {f.suggestion && <span className="sugg-tag">◇ suggestion</span>}
-        <div className="fr-actions">
-          <OpenEditorButton path={f.file} line={f.line} />
-          {dismissed ? (
-            <button className="fr-restore" onClick={triage('open')}>
-              ↩ 恢复
-            </button>
-          ) : (
-            <span className="triage">
-              {/* 已提交的 finding 内容锁定,但「作者已回应」仍需一个出口:剔除并留下作者的说法 */}
-              {resolution === 'wont_fix' && (
-                <button
-                  className="t-accept"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onTriage(f, 'dismiss', f.resolutionNote ?? null);
-                  }}
-                  title="剔除此条,并把作者的说明记为剔除理由"
-                >
-                  ✓ 采纳
-                </button>
-              )}
-              {submitted ? (
-                <span className="subm">✓ 已提交</span>
-              ) : (
-                <button className="t-drop" onClick={triage('dismiss')}>
-                  剔除
-                </button>
-              )}
-            </span>
-          )}
-        </div>
-      </div>
-    </div>
   );
 }

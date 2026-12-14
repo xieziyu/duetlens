@@ -6,7 +6,7 @@ import type { Review } from '@shared/domain';
 import type { PrReviewPayload } from '@shared/github-review';
 import type { SubmitReviewResult } from '@shared/ipc';
 import { run } from '../source/exec';
-import { parsePrRef } from '../source/github-pr-source';
+import { resolvePrRef } from '../source/github-pr-source';
 
 export interface GitHubSubmitter {
   submit(review: Review, payload: PrReviewPayload): Promise<SubmitReviewResult>;
@@ -22,25 +22,9 @@ export class GhReviewSubmitter implements GitHubSubmitter {
     let nwo: string;
     let num: string;
     try {
-      const parsed = parsePrRef(review.sourceRef);
-      num = parsed.num;
-      nwo = parsed.nwo || (await this.deriveNwo(review.repoPath));
+      ({ nwo, num } = await resolvePrRef(review.sourceRef, review.repoPath));
     } catch (e) {
       return { status: 'failed', message: `无法解析 PR 引用:${(e as Error).message}` };
-    }
-
-    // PR url 兜底;head sha 仅在 payload 没带时才用这里读到的
-    let liveHead: string;
-    let prUrl: string;
-    try {
-      const metaJson = await run('gh', [
-        'pr', 'view', num, '--repo', nwo, '--json', 'headRefOid,url',
-      ]);
-      const meta = JSON.parse(metaJson) as { headRefOid: string; url: string };
-      liveHead = meta.headRefOid;
-      prUrl = meta.url;
-    } catch (e) {
-      return { status: 'failed', message: `读取 PR 元数据失败(认证/网络/PR 已关闭?):${(e as Error).message}` };
     }
 
     // payload 带了 sha 就钉死它:那是 suggestion 补缩进所依据的那份 diff 所属的 commit。
@@ -48,8 +32,23 @@ export class GhReviewSubmitter implements GitHubSubmitter {
     // 都没有时,只审一个 commit 的 review 要落回它自己那个 sha 而非 PR 实时 head ——
     // 行锚点算的是这个 commit 的 diff,报给 GitHub 另一个 commit_id 只会整份被 422 拒。
     const { commitId, ...apiPayload } = payload;
+    let targetCommit = commitId ?? review.headRef ?? '';
+    let prUrl = `https://github.com/${nwo}/pull/${num}`;
+    if (!targetCommit) {
+      try {
+        const metaJson = await run('gh', [
+          'pr', 'view', num, '--repo', nwo, '--json', 'headRefOid,url',
+        ]);
+        const meta = JSON.parse(metaJson) as { headRefOid: string; url: string };
+        targetCommit = meta.headRefOid;
+        prUrl = meta.url || prUrl;
+      } catch (e) {
+        return { status: 'failed', message: `读取 PR 元数据失败(认证/网络/PR 已关闭?):${(e as Error).message}` };
+      }
+    }
+
     const requestBody = JSON.stringify({
-      commit_id: commitId ?? review.headRef ?? liveHead,
+      commit_id: targetCommit,
       ...apiPayload,
     });
     try {
@@ -71,15 +70,5 @@ export class GhReviewSubmitter implements GitHubSubmitter {
         ? { status: 'invalid', message: '一条 finding 的行锚点不在最新 diff 的新增侧,整份 review 被 GitHub 拒(422)。' }
         : { status: 'failed', message: `提交失败(认证/网络/PR 状态?):${msg}` };
     }
-  }
-
-  private async deriveNwo(repoPath: string | null): Promise<string> {
-    if (!repoPath) throw new Error('PR 引用缺 owner/repo,且 review 无 repoPath');
-    const out = await run(
-      'gh',
-      ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'],
-      repoPath,
-    );
-    return out.trim();
   }
 }

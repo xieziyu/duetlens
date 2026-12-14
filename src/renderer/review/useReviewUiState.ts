@@ -39,8 +39,14 @@ export function useReviewUiState(
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [activeTab, setActiveTabState] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSave = useRef<{ reviewId: string; snapshot: ReviewUiState } | null>(null);
   // 加载阶段的 set* 不应触发写回(否则刚拉到的值又被原样写回一遍)
   const hydrating = useRef(false);
+  // 变更设置里的 collapseOnViewed 不应触发重新拉取 IPC 并重置所有 tab 的折叠态
+  const collapseOnViewedRef = useRef(collapseOnViewed);
+  collapseOnViewedRef.current = collapseOnViewed;
+  const viewedRef = useRef(viewed);
+  viewedRef.current = viewed;
   // 本次加载期间已被显式改过的字段:回填不得盖掉它们。通知点开某条讨论会在 getUiState
   // 回来之前就把 tab 切好,拿库里的旧值盖回去等于把刚做的定位吞掉,而且那次改动
   // 还因为 hydrating 压着写回而彻底消失。
@@ -48,12 +54,28 @@ export function useReviewUiState(
   // 最新持久化字段镜像:去抖 flush 从此整体快照,避免改一字段抹掉另一字段
   const stateRef = useRef<ReviewUiState>({ viewedFiles: [], lastActiveTab: null });
 
+  const flushNow = useCallback(() => {
+    if (timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
+    }
+    const pending = pendingSave.current;
+    if (pending) {
+      pendingSave.current = null;
+      void window.duetlens.review.saveUiState(pending.reviewId, pending.snapshot);
+    }
+  }, []);
+
   const flush = useCallback(() => {
     if (!reviewId || hydrating.current) return;
     if (timer.current) clearTimeout(timer.current);
     const snapshot: ReviewUiState = { ...stateRef.current };
+    pendingSave.current = { reviewId, snapshot };
     timer.current = setTimeout(() => {
-      void window.duetlens.review.saveUiState(reviewId, snapshot);
+      timer.current = null;
+      const pending = pendingSave.current;
+      pendingSave.current = null;
+      if (pending) void window.duetlens.review.saveUiState(pending.reviewId, pending.snapshot);
     }, SAVE_DEBOUNCE_MS);
   }, [reviewId]);
 
@@ -75,8 +97,9 @@ export function useReviewUiState(
       // 只可能是新增,拿本地覆盖会把库里已看过的文件抹掉。
       const files = touched.current.viewed ? new Set([...stored, ...stateRef.current.viewedFiles]) : stored;
       const tab = touched.current.tab ? stateRef.current.lastActiveTab : s.lastActiveTab;
+      viewedRef.current = files;
       setViewed(files);
-      setCollapsed(collapseOnViewed ? new Set(files) : new Set());
+      setCollapsed(collapseOnViewedRef.current ? new Set(files) : new Set());
       setActiveTabState(tab);
       stateRef.current = { viewedFiles: [...files], lastActiveTab: tab };
       hydrating.current = false;
@@ -85,9 +108,10 @@ export function useReviewUiState(
     });
     return () => {
       alive = false;
-      if (timer.current) clearTimeout(timer.current);
+      // 卸载或切 review 前立刻刷掉未落盘的防抖写入,避免 400ms 内的已看/tab 状态丢失
+      flushNow();
     };
-  }, [reviewId, collapseOnViewed, flush]);
+  }, [reviewId, flush, flushNow]);
 
   const onToggleCollapsed = useCallback((path: string) => {
     setCollapsed((prev) => toggle(prev, path, !prev.has(path)));
@@ -97,20 +121,19 @@ export function useReviewUiState(
     setCollapsed((prev) => (prev.has(path) ? toggle(prev, path, false) : prev));
   }, []);
 
-  // 标记已看同时折叠;取消已看则展开
+  // 标记已看同时折叠;取消已看则展开(副作用放在 updater 外,避免 StrictMode 重复触发)
   const onToggleViewed = useCallback(
     (path: string) => {
       touched.current.viewed = true;
-      setViewed((prev) => {
-        const nowViewed = !prev.has(path);
-        if (collapseOnViewed) setCollapsed((c) => toggle(c, path, nowViewed));
-        const next = toggle(prev, path, nowViewed);
-        stateRef.current = { ...stateRef.current, viewedFiles: [...next] };
-        flush();
-        return next;
-      });
+      const nowViewed = !viewedRef.current.has(path);
+      const next = toggle(viewedRef.current, path, nowViewed);
+      viewedRef.current = next;
+      setViewed(next);
+      if (collapseOnViewedRef.current) setCollapsed((c) => toggle(c, path, nowViewed));
+      stateRef.current = { ...stateRef.current, viewedFiles: [...next] };
+      flush();
     },
-    [flush, collapseOnViewed],
+    [flush],
   );
 
   const setActiveTab = useCallback(

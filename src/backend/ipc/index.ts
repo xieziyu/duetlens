@@ -23,7 +23,19 @@ import type { EnvCheckOptions } from '@shared/environment';
 import type { PromptSaveInput } from '@shared/prompt';
 import type { ReviewManager } from '../review/review-manager';
 import type { Updater } from '../update/updater';
-import { resolvePrUrl } from '../source/source-discovery';
+import {
+  checkGhAuth,
+  diffStat,
+  getRepoRemote,
+  inferLocalRepo,
+  inspectRepo,
+  listLocalBranches,
+  listOpenPrs,
+  listPrCommits,
+  prBaseChain,
+  previewPr,
+  resolvePrUrl,
+} from '../source/source-discovery';
 import { listInstalledEditors } from '../env/editors';
 
 export interface IpcDeps {
@@ -190,12 +202,21 @@ export function registerIpcHandlers({ manager, broadcast, updater }: IpcDeps): v
 
   ipcMain.handle(IpcChannels.uiGetSettings, () => manager.getUiSettings());
   ipcMain.handle(IpcChannels.uiSaveSettings, (_e, settings: UiSettings) => manager.saveUiSettings(settings));
+  let editorsCache: { at: number; list: EditorInfo[] } | null = null;
+  const EDITORS_CACHE_TTL_MS = 60_000;
   ipcMain.handle(IpcChannels.uiListEditors, async (): Promise<EditorInfo[]> => {
+    if (editorsCache && Date.now() - editorsCache.at < EDITORS_CACHE_TTL_MS) {
+      return editorsCache.list;
+    }
     const editors = await listInstalledEditors();
-    return Promise.all(editors.map(async ({ id, iconPath }) => {
-      const image = await nativeImage.createThumbnailFromPath(iconPath, { width: 64, height: 64 }).catch(() => null);
-      return { id, icon: image && !image.isEmpty() ? image.toDataURL() : null };
-    }));
+    const list = await Promise.all(
+      editors.map(async ({ id, iconPath }) => {
+        const image = await nativeImage.createThumbnailFromPath(iconPath, { width: 64, height: 64 }).catch(() => null);
+        return { id, icon: image && !image.isEmpty() ? image.toDataURL() : null };
+      }),
+    );
+    editorsCache = { at: Date.now(), list };
+    return list;
   });
 
   ipcMain.handle(IpcChannels.updateGetStatus, () => updater.getStatus());
@@ -204,32 +225,30 @@ export function registerIpcHandlers({ manager, broadcast, updater }: IpcDeps): v
 
   ipcMain.handle(IpcChannels.agentListModels, (_e, agent: AgentKind) => manager.listModels(agent));
 
-  ipcMain.handle(IpcChannels.sourceCheckGhAuth, () => manager.checkGhAuth());
-  ipcMain.handle(IpcChannels.sourcePreviewPr, (_e, ref: string, repoPath?: string) =>
-    manager.previewPr(ref, repoPath),
-  );
-  ipcMain.handle(IpcChannels.sourceListOpenPrs, (_e, opts: { nwo?: string; repoPath?: string }) =>
-    manager.listOpenPrs(opts),
-  );
-  ipcMain.handle(IpcChannels.sourceGetRepoRemote, (_e, repoPath: string) =>
-    manager.getRepoRemote(repoPath),
-  );
+  ipcMain.handle(IpcChannels.sourceCheckGhAuth, () => checkGhAuth());
+  ipcMain.handle(IpcChannels.sourcePreviewPr, (_e, ref: string, repoPath?: string) => previewPr(ref, repoPath));
+  ipcMain.handle(IpcChannels.sourceListOpenPrs, (_e, opts: { nwo?: string; repoPath?: string }) => listOpenPrs(opts));
+  ipcMain.handle(IpcChannels.sourceGetRepoRemote, (_e, repoPath: string) => getRepoRemote(repoPath));
   ipcMain.handle(IpcChannels.sourceInferLocalRepo, (_e, nwo: string) =>
-    manager.inferLocalRepo(nwo),
+    inferLocalRepo(nwo, manager.listRepoPaths()),
   );
   ipcMain.handle(IpcChannels.sourceListLocalBranches, (_e, repoPath: string, baseRef?: string) =>
-    manager.listLocalBranches(repoPath, baseRef),
+    listLocalBranches(repoPath, baseRef),
   );
-  ipcMain.handle(IpcChannels.sourceInspectRepo, (_e, repoPath: string) =>
-    manager.inspectRepo(repoPath),
-  );
+  ipcMain.handle(IpcChannels.sourceInspectRepo, (_e, repoPath: string) => inspectRepo(repoPath));
   ipcMain.handle(IpcChannels.sourceListRepoPaths, () => manager.listRepoPaths());
-  ipcMain.handle(IpcChannels.sourceDiffStat, (_e, input: DiffStatInput) => manager.diffStat(input));
-  ipcMain.handle(IpcChannels.sourcePrBaseChain, (_e, ref: string, repoPath?: string) =>
-    manager.prBaseChain(ref, repoPath),
+  ipcMain.handle(IpcChannels.sourceDiffStat, (_e, input: DiffStatInput) =>
+    diffStat({
+      source: input.source,
+      ref: input.ref,
+      baseRef: input.baseRef,
+      headRef: input.headRef,
+      repoPath: input.repoPath ?? '',
+    }),
   );
+  ipcMain.handle(IpcChannels.sourcePrBaseChain, (_e, ref: string, repoPath?: string) => prBaseChain(ref, repoPath));
   ipcMain.handle(IpcChannels.sourceListPrCommits, (_e, ref: string, repoPath?: string) =>
-    manager.listPrCommits(ref, repoPath),
+    listPrCommits(ref, repoPath),
   );
 
   ipcMain.handle(IpcChannels.promptGet, (_e, cwd?: string) => manager.getReviewPrompt(cwd));

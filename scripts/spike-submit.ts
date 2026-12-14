@@ -298,21 +298,24 @@ async function main() {
     const { review, f1 } = seed(store);
     // 提交挂在这里不返回,模拟「gh 还没回、submitted 还没落库」的那段窗口
     let release!: () => void;
+    let entered!: () => void;
     const inFlight = new Promise<void>((r) => (release = r));
+    const enteredSubmit = new Promise<void>((r) => (entered = r));
     let posts = 0;
     const slow: GitHubSubmitter = {
       async submit() {
         posts += 1;
-        // 只挂住第一份:两份都挂的话,守卫一旦失灵第二份就死等,main 停在这里静默退出 0 ——
-        // 那是「测试没跑完」,却看着像通过。放行第二份,断言才有机会红。
-        if (posts === 1) await inFlight;
+        if (posts === 1) {
+          entered();
+          await inFlight;
+        }
         return { status: 'success', url: 'https://gh/x#r1', submittedCount: 2 };
       },
     };
     const manager = new ReviewManager(store, undefined, { submitter: slow });
 
     const first = manager.submitReview(review.id, { event: 'comment', body: '第一次' });
-    await Promise.resolve(); // 让第一份真正走到 submitter
+    await enteredSubmit; // 让第一份真正走到 submitter(含前面的 getLatestDiff 异步步骤)
     // 屏卸载再进来会从 sub='ready' 重来,所以这一次点击在 UI 上完全合法 —— 得由后端拦
     const second = await manager.submitReview(review.id, { event: 'comment', body: '重复点的' });
     assert.equal(second.status, 'failed', '在途时的第二次提交要被拒');

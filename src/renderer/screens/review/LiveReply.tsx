@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import type { Finding, FindingProposal } from '@shared/domain';
 import type { ReplyStream } from '../../review/useReviewStream';
 import { clock, ScanActivityFeed, ScanLiveRow, useElapsed } from './ScanActivity';
@@ -6,6 +6,21 @@ import { CopyButton } from './CopyButton';
 import { renderMarkdown, trimDanglingMarks } from './markdown';
 import { ProposalCard } from './ProposalCard';
 import { stripIpcWrapper } from './round-error';
+
+/** 独立计时叶子:500ms tick 只重绘这枚时钟,不触发 LiveReply 重解析整段 Markdown。 */
+function ElapsedClock({
+  startedAt,
+  endedAt,
+  interrupted,
+}: {
+  startedAt: number;
+  endedAt?: number;
+  interrupted: boolean;
+}) {
+  const ticking = useElapsed(interrupted ? null : startedAt);
+  const elapsed = interrupted ? (endedAt ?? startedAt) - startedAt : ticking;
+  return <span className="lr-clock mono">{clock(elapsed)}</span>;
+}
 
 /**
  * 一问在途时的那一格。它**不是**答案之外另开的进度条 —— 就是答案将要出现的那个气泡,
@@ -31,7 +46,7 @@ export interface LiveReplyProps {
   onStop?: () => Promise<unknown>;
 }
 
-export function LiveReply({
+export const LiveReply = memo(function LiveReply({
   stream,
   proposals,
   findingOf,
@@ -40,11 +55,12 @@ export function LiveReply({
   onUndoProposal,
   onStop,
 }: LiveReplyProps) {
-  // 中断的那条钟要停住:还在往上走的计时等于说它还在跑
-  const ticking = useElapsed(stream && !stream.interrupted ? stream.startedAt : null);
-  const elapsed = stream?.interrupted ? (stream.endedAt ?? stream.startedAt) - stream.startedAt : ticking;
   const acts = stream?.activity.items ?? [];
   const streaming = !!stream && !stream.interrupted;
+  const renderedMd = useMemo(
+    () => (stream?.text ? renderMarkdown(streaming ? trimDanglingMarks(stream.text) : stream.text) : null),
+    [stream?.text, streaming],
+  );
 
   const label = !stream
     ? '排队中'
@@ -63,7 +79,13 @@ export function LiveReply({
         <div className="nm">
           <b className="agent-name">agent</b>
           <span className="t">{label}</span>
-          {stream && <span className="lr-clock mono">{clock(elapsed)}</span>}
+          {stream && (
+            <ElapsedClock
+              startedAt={stream.startedAt}
+              endedAt={stream.endedAt}
+              interrupted={stream.interrupted}
+            />
+          )}
           {streaming && onStop && <StopButton onStop={onStop} />}
           {/* 中断的残文哪儿都没落库,离了屏就再也拿不回来 —— 复制是它唯一的出口。
               在途期间不给:那时正文还在长,复制到的是半截的半截。 */}
@@ -80,11 +102,8 @@ export function LiveReply({
         )}
 
         <div className="bubble agent">
-          {stream?.text ? (
-            <div className="c-prose">
-              {/* 流式期把末行未闭合的行内标记藏起来,免得同一行字先以字面出现再变形 */}
-              {renderMarkdown(streaming ? trimDanglingMarks(stream.text) : stream.text)}
-            </div>
+          {renderedMd ? (
+            <div className="c-prose">{renderedMd}</div>
           ) : (
             <span className="typing">
               <i /> <i /> <i />
@@ -111,7 +130,7 @@ export function LiveReply({
       </div>
     </div>
   );
-}
+});
 
 /**
  * 这一问期间 agent 的动作。收起态在出字前显示「它此刻在做什么」(与机审进度条同一份派生),

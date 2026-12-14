@@ -14,6 +14,7 @@
  */
 import { spawn } from 'node:child_process';
 import { resolveTool } from '../config/tool-paths';
+import { waitEnvReady } from '../env/shell-env';
 import type { CodeSearchFileHits, CodeSearchResult } from './source';
 
 /**
@@ -62,6 +63,7 @@ export async function gitGrep(
   args.push('--');
   if (opts.pathPrefix) args.push(opts.pathPrefix);
 
+  await waitEnvReady();
   return collect(repo, args, opts.treeish);
 }
 
@@ -111,12 +113,14 @@ function collect(repo: string, args: string[], treeish?: string): Promise<CodeSe
     child.stdout.on('data', (chunk: string) => {
       if (done) return;
       buf += chunk;
-      let nl = buf.indexOf('\n');
+      let start = 0;
+      let nl = buf.indexOf('\n', start);
       while (nl >= 0 && !done) {
-        take(buf.slice(0, nl));
-        buf = buf.slice(nl + 1);
-        nl = buf.indexOf('\n');
+        take(buf.slice(start, nl));
+        start = nl + 1;
+        nl = buf.indexOf('\n', start);
       }
+      if (start > 0) buf = buf.slice(start);
     });
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk: string) => {

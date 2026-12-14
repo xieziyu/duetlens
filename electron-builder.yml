@@ -5,9 +5,21 @@ directories:
   buildResources: build
 
 # 只装构建产物 + package.json;生产依赖由 electron-builder 自动带上(见 asarUnpack)
+# 排除 better-sqlite3 的 C 源码与编译中间产物,只保留运行时所需的 lib/ 与原生 .node 二进制
 files:
   - out/**
   - package.json
+  - '!node_modules/better-sqlite3/deps/**'
+  - '!node_modules/better-sqlite3/src/**'
+  - '!node_modules/better-sqlite3/bin/**'
+  - '!node_modules/better-sqlite3/build/Release/obj/**'
+  - '!node_modules/better-sqlite3/build/Release/obj.target/**'
+  - '!node_modules/better-sqlite3/build/Release/.deps/**'
+  - '!node_modules/better-sqlite3/build/Release/sqlite3.a'
+  - '!node_modules/better-sqlite3/build/Release/test_extension.node'
+  - '!node_modules/better-sqlite3/build/deps/**'
+  - '!node_modules/better-sqlite3/build/*.Makefile'
+  - '!node_modules/better-sqlite3/build/*.mk'
 
 asar: true
 # better-sqlite3 是原生模块,.node 不能留在 asar 里

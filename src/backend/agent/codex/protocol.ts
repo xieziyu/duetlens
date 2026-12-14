@@ -245,8 +245,6 @@ export const CodexMethod = {
   threadResume: 'thread/resume',
   turnStart: 'turn/start',
   turnInterrupt: 'turn/interrupt',
-  turnSteer: 'turn/steer',
-  compactStart: 'thread/compact/start',
 } as const;
 
 /** server→client 反向请求(需应答) */
@@ -281,7 +279,6 @@ export const CodexNotification = {
   itemStarted: 'item/started',
   itemCompleted: 'item/completed',
   agentMessageDelta: 'item/agentMessage/delta',
-  mcpToolCallProgress: 'item/mcpToolCall/progress',
   tokenUsageUpdated: 'thread/tokenUsage/updated',
   /** 推理摘要的流式文本。协议有,但实测在我们的会话里从不到货 —— 判据见 spike:reasoning。 */
   reasoningSummaryDelta: 'item/reasoning/summaryTextDelta',

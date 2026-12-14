@@ -1,0 +1,312 @@
+/* ---------- diff 导航:per-file viewed / 折叠 / split 视图 ---------- */
+.tree .head .count .vn {
+  color: var(--add);
+}
+.tree .head .count .mn {
+  color: var(--text);
+}
+.file .vtick {
+  margin-left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  color: transparent;
+  flex: none;
+  cursor: pointer;
+}
+.file:hover .vtick {
+  border-color: var(--agent-line);
+  color: var(--text-deco);
+}
+.file.viewed .vtick {
+  background: var(--add-bg);
+  border-color: var(--add-gutter);
+  color: var(--add);
+}
+/* 「已看」不是失效态:这一行仍可点、仍要按文件名认出来并再打开,所以文件名留在 --text-faint,
+   已看只由删除线 + 绿勾 + 淡掉的行数表达,别把它降到 --text-deco。 */
+.file.viewed .name {
+  color: var(--text-faint);
+  text-decoration: line-through;
+  text-decoration-color: var(--border-soft);
+}
+.file.viewed .stat,
+.file.viewed .badge {
+  opacity: 0.45;
+}
+
+/* 文件头动作按钮:纯图标读不出功能,故带文案 */
+.fh-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-dim);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.fh-btn:hover {
+  color: var(--text);
+  border-color: var(--agent-line);
+}
+.fh-btn.on {
+  background: var(--add-bg);
+  border-color: var(--add-gutter);
+  color: var(--add);
+}
+.fh-btn .fb-ic {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1;
+}
+/* 已看 = 勾选框:未选空框、选中打勾,不靠配色单独承载状态 */
+.fh-btn .fb-box {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--text-deco);
+  border-radius: 3px;
+  background: var(--surface);
+}
+.fh-btn .fb-box svg {
+  width: 10px;
+  height: 10px;
+  opacity: 0;
+}
+.fh-btn.on .fb-box {
+  background: var(--add);
+  border-color: var(--add);
+  color: var(--bg);
+}
+.fh-btn.on .fb-box svg {
+  opacity: 1;
+}
+
+.code.split {
+  table-layout: fixed;
+}
+.code.split .ln {
+  width: 44px;
+  min-width: 44px;
+  max-width: 44px;
+  border-right: 1px solid var(--border-soft);
+}
+.code.split .ln.new {
+  border-left: 1px solid var(--border);
+}
+.code.split .src {
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.code.split .src.add {
+  background: var(--add-bg);
+}
+.code.split .ln.add {
+  background: var(--add-gutter);
+  color: var(--add);
+}
+.code.split .src.del {
+  background: var(--del-bg);
+}
+.code.split .ln.del {
+  background: var(--del-gutter);
+  color: var(--del);
+}
+.code.split .src.blank,
+.code.split .ln.blank {
+  background: color-mix(in oklab, var(--text-deco) 7%, transparent);
+}
+.code.split .row:hover .src:not(.blank) {
+  background: var(--hover);
+}
+.code.split .row:hover .src.add {
+  background: var(--add-bg);
+}
+.code.split .row:hover .src.del {
+  background: var(--del-bg);
+}
+
+/* ---------- 行内「发起 discussion」＋(hover 显影)---------- */
+/* 整格覆在行号上:代码格随长行横滚,贴其右缘的按钮要滑到行尾才够得着。
+   背景须不透明 —— 底下压着行号。 */
+.add-thread {
+  position: absolute;
+  inset: 1px;
+  padding: 0;
+  border: 1px solid var(--human-line);
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--human) 15%, var(--bg));
+  color: var(--human);
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* Tab 聚焦时也要显影:只挂 hover 的话焦点会落在一枚完全看不见的按钮上,
+   既不知道自己在哪一行,也认不出按下去会发生什么 */
+.row:hover .add-thread,
+.add-thread:focus-visible {
+  opacity: 1;
+}
+.add-thread:focus-visible {
+  outline: 2px solid var(--human);
+  outline-offset: 1px;
+}
+.add-thread:hover {
+  background: color-mix(in oklab, var(--human) 26%, var(--bg));
+}
+/* split 的新侧行号格还压着锚点圆点,按钮让开左侧那一枚 */
+.code.split .ln.new .add-thread {
+  left: 15px;
+}
+
+/* ---------- 框选 → 动作条 ---------- */
+.sel-pop {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: var(--shadow);
+}
+.sel-pop::after {
+  content: '';
+  position: absolute;
+  /* 动作条恒定贴代码区左缘,箭头随之固定,不再跟选区中点走 */
+  left: 22px;
+  bottom: -5px;
+  width: 9px;
+  height: 9px;
+  background: var(--surface-3);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  transform: translateX(-50%) rotate(45deg);
+}
+.sel-pop .sp-range {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+  padding: 0 7px 0 5px;
+  margin-right: 1px;
+  border-right: 1px solid var(--border);
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+}
+.sel-pop button {
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  font-family: var(--sans);
+  padding: 5px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+/* 与行内 ✎ 同一套 human 配色:两条路径开的是同一张 composer,不该在颜色上分家 */
+.sel-pop .sp-annotate {
+  color: var(--human);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sel-pop .sp-annotate:hover {
+  background: var(--human-soft);
+}
+
+/* ---------- 内联批注 composer(提问态 / 升格为 finding 后共用一张卡)---------- */
+.card.new-disc {
+  border-left: 2px solid var(--human);
+}
+.nd-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-soft);
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--text);
+}
+.nd-ref {
+  margin: 10px 12px 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--human);
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nd-ref .lnref {
+  color: var(--human);
+}
+/* 提问态的主 CTA 走 human 声道(升格后换成 .save 的主操作蓝,见 .fe-foot) */
+.fe-foot .send {
+  background: var(--human);
+  color: var(--on-accent);
+  font-weight: 600;
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 13px;
+  cursor: pointer;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.fe-foot .send:hover {
+  filter: brightness(1.06);
+}
+.fe-foot .send .kbd {
+  font-family: var(--mono);
+  font-size: 10px;
+  background: rgba(0, 0, 0, 0.22);
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+.fe-foot .save:disabled,
+.fe-foot .send:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.fe-foot .save:disabled:hover {
+  background: var(--accent-solid);
+}
+.fe-foot .send:disabled:hover {
+  filter: none;
+}
+/* 升格开关:与 suggestion 开关同形,推到 footer 右端 —— 它是"这条批注是什么"的档位,不是主动作 */
+.ac-up {
+  margin-left: auto;
+}
+.ac-up.on {
+  color: var(--agent-2);
+}

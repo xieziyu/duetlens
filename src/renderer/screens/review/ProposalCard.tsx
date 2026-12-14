@@ -5,12 +5,10 @@ import {
   type Finding,
   type FindingProposal,
   type ProposalUpdatePatch,
-  type Severity,
 } from '@shared/domain';
 import { stripIpcWrapper } from './round-error';
+import { SEV_LABEL } from './severity';
 import { MCP_TOOL } from '@shared/mcp-contract';
-
-const SEV_LABEL: Record<Severity, string> = { high: 'high', medium: 'med', low: 'low' };
 
 export interface ProposalCardProps {
   proposal: FindingProposal;
